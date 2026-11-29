@@ -4,13 +4,13 @@
 
 This experimental browser instrument from [Vers3Dynamics](https://vers3dynamics.com/) pairs a digital vinyl deck with a Web Audio synthesizer. As your gesture changes the pitch and filter, follow the sound in the waveform, spectrogram, and animated field.
 
-**[Enter the studio →](https://vers3dynamics-studio.vercel.app/)** · [Get it running locally](#run-locally) · [What actually works](#what-actually-works) · [Inside the instrument](#inside-the-instrument) · [Known gaps](#known-gaps)
+**[Enter the studio →](https://bell-labs.vercel.app/)** · [Get it running locally](#run-locally) · [What actually works](#what-actually-works) · [Inside the instrument](#inside-the-instrument) · [Known gaps](#known-gaps)
 
 ## Try it in one minute
 
-1. **Open the [studio](https://vers3dynamics-studio.vercel.app/).** Enable audio through a browser interaction if prompted.
+1. **Open the [studio](https://bell-labs.vercel.app/).** Nothing plays on arrival. Press Play or lower the needle to start the built-in sound.
 2. **Play the instrument.** The current playback creates a built-in layered synthesizer arrangement using the Web Audio API.
-3. **Touch the vinyl.** Moving the record while it is playing bends pitch, shifts filtering and changes volume. Surface noise responds to scratching.
+3. **Touch the vinyl.** Moving the record while it is playing bends pitch, shifts filtering and changes volume. Surface noise responds to scratching. Pause stops the sound; Reset score restores only the sample text.
 4. **Watch the sound.** The waveform, spectrum and animated field respond to the audio signal.
 5. **Change the view.** Explore the display, layout and theme; turn down the volume before experimenting with scratch gestures.
 
@@ -63,12 +63,13 @@ npm run dev
 Open the local URL printed by Vite.
 
 ```bash
+node --test tests/*.test.js
 npm run lint
 npm run build
 npm run preview
 ```
 
-The repository has Vite, React, TypeScript, CodeMirror, Three.js, Framer Motion, Meyda and Web Audio. It currently has **no automated test script** in `package.json`; `npm run lint` and `npm run build` are the available repository checks. A passing build does not prove audio compatibility in every browser.
+The repository has Vite, React, TypeScript, CodeMirror, Three.js, Framer Motion, Meyda and Web Audio. The layout tests run with `node --test tests/*.test.js` and do not require an audio device. A passing build does not prove audio compatibility in every browser.
 
 ## Known gaps
 
