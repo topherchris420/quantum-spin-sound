@@ -1,5 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { VinylPlayer } from "@/components/VinylPlayer";
+import { ListeningStudy } from "@/components/ListeningStudy";
+import { studyNotes, type StudyPath } from "@/lib/listening-study";
 import { CodeEditor } from "@/components/CodeEditor";
 import { AudioVisualizer } from "@/components/AudioVisualizer";
 import { EnhancedVisualizer } from "@/components/EnhancedVisualizer";
@@ -44,7 +46,12 @@ type AudioCapableWindow = Window & {
   webkitAudioContext?: typeof AudioContext;
 };
 
-type Playback = "idle" | "starting" | "synth" | "track";
+type AudioMode = "synth" | "track" | StudyPath;
+type Playback = "idle" | "starting" | AudioMode;
+
+function isStudy(mode: Playback | null): mode is StudyPath {
+  return mode === "study-a" || mode === "study-b";
+}
 
 type SynthRuntime = {
   oscillators: OscillatorNode[];
@@ -52,6 +59,7 @@ type SynthRuntime = {
   mainGain: GainNode;
 };
 
+type StudyVoice = { oscillator: OscillatorNode; envelope: GainNode };
 type AudioSetup = { context: AudioContext; analyser: AnalyserNode; filter: BiquadFilterNode };
 
 function makeAudioSetup(): AudioSetup {
@@ -87,6 +95,8 @@ const Index = () => {
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
   const playbackRef = useRef<Playback>("idle");
   const operationRef = useRef(0);
+  const pendingModeRef = useRef<AudioMode | null>(null);
+  const studyRef = useRef<{ bus: GainNode; notes: StudyVoice[] } | null>(null);
   const audioRef = useRef<AudioSetup | null>(null);
   const synthRef = useRef<SynthRuntime | null>(null);
   const crackleRef = useRef<{ source: AudioBufferSourceNode; gain: GainNode; surfaceGain: GainNode; surfaceSource: AudioBufferSourceNode } | null>(null);
@@ -95,10 +105,23 @@ const Index = () => {
   const analyser = audio?.analyser ?? null;
   const isPlaying = playback === "synth";
   const easterEggActive = playback === "track";
+  const studyStarting = playback === "starting" && isStudy(pendingModeRef.current);
 
   const stopAudio = useCallback((updateView = true) => {
     operationRef.current++;
     playbackRef.current = "idle";
+    pendingModeRef.current = null;
+    const study = studyRef.current;
+    studyRef.current = null;
+    if (study) {
+      study.bus.disconnect();
+      for (const { oscillator, envelope } of study.notes) {
+        oscillator.onended = null;
+        try { oscillator.stop(); } catch (error) { ignoreAudioNodeError(error); }
+        oscillator.disconnect();
+        envelope.disconnect();
+      }
+    }
     const synth = synthRef.current;
     synthRef.current = null;
     if (synth) {
@@ -279,11 +302,12 @@ const Index = () => {
   }
 
   // Only the latest accepted gesture may publish a running transport.
-  const startAudio = async (mode: "synth" | "track") => {
-    if (playbackRef.current === "starting" || playbackRef.current === mode) return;
+  const startAudio = async (mode: AudioMode) => {
+    if (playbackRef.current === "starting" || (playbackRef.current === mode && !isStudy(mode))) return;
     stopAudio();
     const operation = operationRef.current;
     playbackRef.current = "starting";
+    pendingModeRef.current = mode;
     setPlayback("starting");
     try {
       const setup = audioRef.current ?? makeAudioSetup();
@@ -294,6 +318,33 @@ const Index = () => {
       if (setup.context.state !== "running") throw new Error("The browser did not enable audio. Try Play again.");
       if (mode === "synth") {
         startSynth(setup);
+      } else if (isStudy(mode)) {
+        const { context, analyser } = setup;
+        const bus = context.createGain();
+        const runtime = { bus, notes: [] as StudyVoice[] };
+        studyRef.current = runtime;
+        bus.connect(analyser);
+        const origin = context.currentTime + 0.06;
+        const notes = studyNotes(mode);
+        notes.forEach((note, i) => {
+          const oscillator = context.createOscillator();
+          const envelope = context.createGain();
+          runtime.notes.push({ oscillator, envelope });
+          const at = origin + note.offset;
+          oscillator.type = "triangle";
+          oscillator.frequency.setValueAtTime(note.frequency, at);
+          envelope.gain.setValueAtTime(0, at);
+          envelope.gain.linearRampToValueAtTime(0.15, at + 0.012);
+          envelope.gain.exponentialRampToValueAtTime(0.0001, at + note.duration);
+          oscillator.connect(envelope).connect(bus);
+          oscillator.onended = () => {
+            oscillator.disconnect();
+            envelope.disconnect();
+            if (i === notes.length - 1 && operation === operationRef.current) stopAudio();
+          };
+          oscillator.start(at);
+          oscillator.stop(at + note.duration);
+        });
       } else {
         let track = trackRef.current;
         if (!track) {
@@ -315,6 +366,7 @@ const Index = () => {
         setEasterEggAnalyser(track.analyser);
         toast.success("Studio track unlocked");
       }
+      pendingModeRef.current = null;
       playbackRef.current = mode;
       setPlayback(mode);
     } catch (error) {
@@ -324,6 +376,10 @@ const Index = () => {
       toast.error("Audio playback failed: " + detail);
     }
   };
+
+  useEffect(() => {
+    if (window.location.hash === "#two-paths") document.getElementById("two-paths")?.scrollIntoView();
+  }, []);
 
   const handlePlayPause = () => {
     if (playbackRef.current === "idle") void startAudio("synth");
@@ -382,7 +438,7 @@ const Index = () => {
 
   const handleNeedleChange = (isOnRecord: boolean) => {
     if (isOnRecord && playbackRef.current === "idle") void startAudio("synth");
-    else if (!isOnRecord && (playbackRef.current === "synth" || playbackRef.current === "starting")) stopAudio();
+    else if (!isOnRecord && (playbackRef.current === "synth" || pendingModeRef.current === "synth")) stopAudio();
   };
 
   const handleReset = () => {
@@ -480,6 +536,7 @@ const Index = () => {
             </div>
           </div>
           <div className="nav-actions">
+            <a className="study-nav" href="#two-paths">Listening study</a>
             <span>Sample score</span>
             <span>Vinyl scratch</span>
             <span>Wave field</span>
@@ -536,7 +593,7 @@ const Index = () => {
               </div>
               <div className="control-dock">
                 <Controls
-                  isPlaying={playback === "synth" || playback === "track"}
+                  isPlaying={playback !== "idle" && playback !== "starting"}
                   isStarting={playback === "starting"}
                   onPlayPause={handlePlayPause}
                   onReset={handleReset}
@@ -545,6 +602,15 @@ const Index = () => {
               </div>
             </div>
           </motion.section>
+
+          <ListeningStudy
+            active={isStudy(playback) ? playback : null}
+            starting={studyStarting}
+            play={(path) => void startAudio(path)}
+            stop={() => {
+              if (isStudy(playbackRef.current) || isStudy(pendingModeRef.current)) stopAudio();
+            }}
+          />
 
           <section className="signal-runway" aria-label="Signal flow">
             <div className="signal-track">
