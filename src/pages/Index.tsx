@@ -8,7 +8,6 @@ import { Controls } from "@/components/Controls";
 import { EasterEggParticles } from "@/components/EasterEggParticles";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { toast } from "sonner";
-import { evaluate } from "@strudel/transpiler";
 import { Code2, Maximize2, Minimize2, Music, Radio, Waves } from "lucide-react";
 import { motion } from "framer-motion";
 
@@ -45,12 +44,34 @@ type AudioCapableWindow = Window & {
   webkitAudioContext?: typeof AudioContext;
 };
 
-type StrudelRuntime = {
-  oscillators?: OscillatorNode[];
-  gains?: GainNode[];
+type Playback = "idle" | "starting" | "synth" | "track";
+
+type SynthRuntime = {
+  oscillators: OscillatorNode[];
   arpInterval?: ReturnType<typeof setInterval>;
-  mainGain?: GainNode;
+  mainGain: GainNode;
 };
+
+type AudioSetup = { context: AudioContext; analyser: AnalyserNode; filter: BiquadFilterNode };
+
+function makeAudioSetup(): AudioSetup {
+  const AudioContextConstructor = window.AudioContext || (window as AudioCapableWindow).webkitAudioContext;
+  if (!AudioContextConstructor) throw new Error("Web Audio is not supported in this browser.");
+  const context = new AudioContextConstructor();
+  try {
+    const analyser = context.createAnalyser();
+    analyser.fftSize = 2048;
+    analyser.connect(context.destination);
+    const filter = context.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.value = 2000;
+    filter.connect(analyser);
+    return { context, analyser, filter };
+  } catch (error) {
+    void context.close().catch(ignoreAudioNodeError);
+    throw error;
+  }
+}
 
 const ignoreAudioNodeError = (error: unknown) => {
   void error;
@@ -58,83 +79,98 @@ const ignoreAudioNodeError = (error: unknown) => {
 
 const Index = () => {
   const [code, setCode] = useState(DEFAULT_CODE);
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [audioInitialized, setAudioInitialized] = useState(false);
-  const [audioContext, setAudioContext] = useState<AudioContext | null>(null);
-  const [analyser, setAnalyser] = useState<AnalyserNode | null>(null);
-const [easterEggCount, setEasterEggCount] = useState(0);
+  const [playback, setPlayback] = useState<Playback>("idle");
+  const [audio, setAudio] = useState<AudioSetup | null>(null);
+  const [easterEggCount, setEasterEggCount] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [easterEggActive, setEasterEggActive] = useState(false);
-const [easterEggAnalyser, setEasterEggAnalyser] = useState<AnalyserNode | null>(null);
+  const [easterEggAnalyser, setEasterEggAnalyser] = useState<AnalyserNode | null>(null);
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
-  const strudelRef = useRef<StrudelRuntime | null>(null);
-  const scratchFilterRef = useRef<BiquadFilterNode | null>(null);
+  const playbackRef = useRef<Playback>("idle");
+  const operationRef = useRef(0);
+  const audioRef = useRef<AudioSetup | null>(null);
+  const synthRef = useRef<SynthRuntime | null>(null);
   const crackleRef = useRef<{ source: AudioBufferSourceNode; gain: GainNode; surfaceGain: GainNode; surfaceSource: AudioBufferSourceNode } | null>(null);
-  const easterEggAudioRef = useRef<HTMLAudioElement | null>(null);
-  const easterEggSourceRef = useRef<MediaElementAudioSourceNode | null>(null);
+  const trackRef = useRef<{ element: HTMLAudioElement; analyser: AnalyserNode } | null>(null);
+  const audioContext = audio?.context ?? null;
+  const analyser = audio?.analyser ?? null;
+  const isPlaying = playback === "synth";
+  const easterEggActive = playback === "track";
 
-  useEffect(() => {
-    const initAudio = () => {
-      try {
-        const AudioContextConstructor = window.AudioContext || (window as AudioCapableWindow).webkitAudioContext;
-        if (!AudioContextConstructor) {
-          throw new Error("Web Audio is not supported in this browser.");
-        }
-        const ctx = new AudioContextConstructor();
-        setAudioContext(ctx);
-        const analyserNode = ctx.createAnalyser();
-        analyserNode.fftSize = 2048;
-        analyserNode.connect(ctx.destination);
-        setAnalyser(analyserNode);
-        const filter = ctx.createBiquadFilter();
-        filter.type = "lowpass";
-        filter.frequency.value = 2000;
-        scratchFilterRef.current = filter;
-        setAudioInitialized(true);
-      } catch (error) {
-        console.error("Audio initialization failed:", error);
-        toast.error("Failed to initialize audio: " + (error as Error).message);
+  const stopAudio = useCallback((updateView = true) => {
+    operationRef.current++;
+    playbackRef.current = "idle";
+    const synth = synthRef.current;
+    synthRef.current = null;
+    if (synth) {
+      if (synth.arpInterval !== undefined) clearInterval(synth.arpInterval);
+      synth.mainGain.disconnect();
+      for (const node of synth.oscillators) {
+        try { node.stop(); } catch (error) { ignoreAudioNodeError(error); }
+        node.disconnect();
       }
-    };
-    initAudio();
-
-    // Reduced motion preference
-    const mql = window.matchMedia('(prefers-reduced-motion: reduce)');
-    setPrefersReducedMotion(mql.matches);
-    const handler = (e: MediaQueryListEvent) => setPrefersReducedMotion(e.matches);
-    mql.addEventListener('change', handler);
-
-    return () => {
-      strudelRef.current = null;
-      mql.removeEventListener('change', handler);
-    };
+    }
+    const crackle = crackleRef.current;
+    crackleRef.current = null;
+    if (crackle) {
+      for (const node of [crackle.source, crackle.surfaceSource]) {
+        try { node.stop(); } catch (error) { ignoreAudioNodeError(error); }
+        node.disconnect();
+      }
+      crackle.gain.disconnect();
+      crackle.surfaceGain.disconnect();
+    }
+    const track = trackRef.current?.element;
+    if (track) {
+      track.onended = null;
+      track.pause();
+      track.currentTime = 0;
+    }
+    if (updateView) {
+      setPlayback("idle");
+      setEasterEggAnalyser(null);
+    }
   }, []);
 
-  const evaluateCode = useCallback(async () => {
-    if (!audioContext) {
-      toast.error("Audio not initialized yet. Please refresh the page.");
-      return;
-    }
-    try {
+  useEffect(() => {
+    const mql = window.matchMedia("(prefers-reduced-motion: reduce)");
+    setPrefersReducedMotion(mql.matches);
+    const handler = (e: MediaQueryListEvent) => setPrefersReducedMotion(e.matches);
+    mql.addEventListener("change", handler);
+    return () => {
+      stopAudio(false);
+      const context = audioRef.current?.context;
+      if (context && context.state !== "closed") void context.close().catch(ignoreAudioNodeError);
+      audioRef.current = null;
+      trackRef.current = null;
+      mql.removeEventListener("change", handler);
+    };
+  }, [stopAudio]);
+
+  function startSynth({ context: audioContext, analyser, filter }: AudioSetup) {
       const now = audioContext.currentTime;
-      const oscillators: OscillatorNode[] = [];
-      const gains: GainNode[] = [];
       const mainGain = audioContext.createGain();
+      const runtime: SynthRuntime = { oscillators: [], mainGain };
+      synthRef.current = runtime;
       mainGain.gain.setValueAtTime(0.15, now);
-      const bass = audioContext.createOscillator();
+      const oscillator = () => {
+        const node = audioContext.createOscillator();
+        runtime.oscillators.push(node);
+        return node;
+      };
+      const bass = oscillator();
       const bassGain = audioContext.createGain();
       bass.type = 'sawtooth';
       bass.frequency.setValueAtTime(65.41, now);
       bassGain.gain.setValueAtTime(0.3, now);
       bass.connect(bassGain);
       bassGain.connect(mainGain);
-      const lfo1 = audioContext.createOscillator();
+      const lfo1 = oscillator();
       const lfo1Gain = audioContext.createGain();
       lfo1.frequency.setValueAtTime(0.25, now);
       lfo1Gain.gain.setValueAtTime(10, now);
       lfo1.connect(lfo1Gain);
       lfo1Gain.connect(bass.frequency);
-      const melody = audioContext.createOscillator();
+      const melody = oscillator();
       const melodyGain = audioContext.createGain();
       melody.type = 'triangle';
       melodyGain.gain.setValueAtTime(0.2, now);
@@ -142,14 +178,14 @@ const [easterEggAnalyser, setEasterEggAnalyser] = useState<AnalyserNode | null>(
       melodyGain.connect(mainGain);
       const notes = [261.63, 293.66, 329.63, 392.00, 523.25];
       let noteIndex = 0;
-      const arpInterval = setInterval(() => {
+      runtime.arpInterval = setInterval(() => {
         if (melody.frequency) {
           melody.frequency.setValueAtTime(notes[noteIndex], audioContext.currentTime);
           noteIndex = (noteIndex + 1) % notes.length;
         }
       }, 250);
-      const pad1 = audioContext.createOscillator();
-      const pad2 = audioContext.createOscillator();
+      const pad1 = oscillator();
+      const pad2 = oscillator();
       const padGain = audioContext.createGain();
       pad1.type = 'sine';
       pad2.type = 'sine';
@@ -167,8 +203,8 @@ const [easterEggAnalyser, setEasterEggAnalyser] = useState<AnalyserNode | null>(
       delayFeedback.connect(delay);
       delay.connect(mainGain);
       padGain.connect(mainGain);
-      const carrier = audioContext.createOscillator();
-      const modulator = audioContext.createOscillator();
+      const carrier = oscillator();
+      const modulator = oscillator();
       const modGain = audioContext.createGain();
       const carrierGain = audioContext.createGain();
       carrier.type = 'sine';
@@ -181,21 +217,7 @@ const [easterEggAnalyser, setEasterEggAnalyser] = useState<AnalyserNode | null>(
       modGain.connect(carrier.frequency);
       carrier.connect(carrierGain);
       carrierGain.connect(mainGain);
-      // Route through the scratch filter so scratching can sweep brightness
-      const scratchFilter = scratchFilterRef.current;
-      if (scratchFilter) {
-        try { scratchFilter.disconnect(); } catch (error) { ignoreAudioNodeError(error); }
-        mainGain.connect(scratchFilter);
-        if (analyser) {
-          scratchFilter.connect(analyser);
-        } else {
-          scratchFilter.connect(audioContext.destination);
-        }
-      } else if (analyser) {
-        mainGain.connect(analyser);
-      } else {
-        mainGain.connect(audioContext.destination);
-      }
+      mainGain.connect(filter);
 
       // ===== Vinyl crackle + surface noise =====
       // Continuous low-level hiss/crackle that sits under the music and swells
@@ -222,7 +244,7 @@ const [easterEggAnalyser, setEasterEggAnalyser] = useState<AnalyserNode | null>(
         crackleGain.gain.setValueAtTime(0.05, now);
         crackleSource.connect(crackleHP);
         crackleHP.connect(crackleGain);
-        crackleGain.connect(analyser ?? audioContext.destination);
+        crackleGain.connect(analyser);
 
         // Warmer "surface noise" bed — broadband rumble + brush
         const surfaceBuffer = audioContext.createBuffer(1, sampleRate * 2, sampleRate);
@@ -245,87 +267,72 @@ const [easterEggAnalyser, setEasterEggAnalyser] = useState<AnalyserNode | null>(
         surfaceGain.gain.setValueAtTime(0.04, now);
         surfaceSource.connect(surfaceBP);
         surfaceBP.connect(surfaceGain);
-        surfaceGain.connect(analyser ?? audioContext.destination);
+        surfaceGain.connect(analyser);
 
+        crackleRef.current = { source: crackleSource, gain: crackleGain, surfaceSource, surfaceGain };
         crackleSource.start(now + 0.05);
         surfaceSource.start(now + 0.05);
-        crackleRef.current = { source: crackleSource, gain: crackleGain, surfaceSource, surfaceGain };
       } catch (e) {
         console.warn("Crackle generator failed:", e);
       }
-      const startTime = now + 0.1;
-      bass.start(startTime);
-      lfo1.start(startTime);
-      melody.start(startTime);
-      pad1.start(startTime);
-      pad2.start(startTime);
-      carrier.start(startTime);
-      modulator.start(startTime);
-      oscillators.push(bass, lfo1, melody, pad1, pad2, carrier, modulator);
-      gains.push(bassGain, melodyGain, padGain, carrierGain, mainGain);
-      strudelRef.current = { oscillators, gains, arpInterval, mainGain };
-      toast.success("Quantum resonance field activated!");
-    } catch (error) {
-      console.error("Audio error:", error);
-      toast.error("Audio playback failed: " + (error as Error).message);
-    }
-  }, [code, audioInitialized, analyser, audioContext]);
+      for (const node of runtime.oscillators) node.start(now + 0.1);
+  }
 
-  const handlePlayPause = async () => {
-    if (!isPlaying) {
-      if (!audioContext) {
-        toast.error("Audio system not ready. Please refresh the page.");
-        return;
-      }
-      if (audioContext.state === 'suspended') {
-        try {
-          await audioContext.resume();
-        } catch (error) {
-          console.error("Failed to resume audio context:", error);
-          toast.error("Failed to start audio");
-          return;
+  // Only the latest accepted gesture may publish a running transport.
+  const startAudio = async (mode: "synth" | "track") => {
+    if (playbackRef.current === "starting" || playbackRef.current === mode) return;
+    stopAudio();
+    const operation = operationRef.current;
+    playbackRef.current = "starting";
+    setPlayback("starting");
+    try {
+      const setup = audioRef.current ?? makeAudioSetup();
+      audioRef.current = setup;
+      setAudio(setup);
+      if (setup.context.state !== "running") await setup.context.resume();
+      if (operation !== operationRef.current) return;
+      if (setup.context.state !== "running") throw new Error("The browser did not enable audio. Try Play again.");
+      if (mode === "synth") {
+        startSynth(setup);
+      } else {
+        let track = trackRef.current;
+        if (!track) {
+          const element = new Audio("/easter-egg.mp3");
+          element.volume = 0.7;
+          const trackAnalyser = setup.context.createAnalyser();
+          trackAnalyser.fftSize = 256;
+          setup.context.createMediaElementSource(element).connect(trackAnalyser);
+          trackAnalyser.connect(setup.context.destination);
+          track = { element, analyser: trackAnalyser };
+          trackRef.current = track;
         }
+        await track.element.play();
+        if (operation !== operationRef.current) return;
+        if (track.element.ended) throw new Error("The studio track has ended.");
+        track.element.onended = () => {
+          if (operation === operationRef.current) stopAudio();
+        };
+        setEasterEggAnalyser(track.analyser);
+        toast.success("Studio track unlocked");
       }
-      await evaluateCode();
-      setIsPlaying(true);
-    } else {
-      if (strudelRef.current) {
-        strudelRef.current.oscillators?.forEach((osc: OscillatorNode) => {
-          try { osc.stop(); } catch (error) { ignoreAudioNodeError(error); }
-        });
-        if (strudelRef.current.arpInterval) clearInterval(strudelRef.current.arpInterval);
-        strudelRef.current = null;
-      }
-      stopCrackle();
-      setIsPlaying(false);
+      playbackRef.current = mode;
+      setPlayback(mode);
+    } catch (error) {
+      if (operation !== operationRef.current) return;
+      stopAudio();
+      const detail = error instanceof Error ? error.message : "Try Play again.";
+      toast.error("Audio playback failed: " + detail);
     }
   };
 
-  // Fade out and tear down the crackle/surface-noise bed when the needle lifts
-  const stopCrackle = () => {
-    const crackle = crackleRef.current;
-    if (!crackle || !audioContext) return;
-    const now = audioContext.currentTime;
-    try {
-      crackle.gain.gain.cancelScheduledValues(now);
-      crackle.gain.gain.setTargetAtTime(0, now, 0.25);
-      crackle.surfaceGain.gain.cancelScheduledValues(now);
-      crackle.surfaceGain.gain.setTargetAtTime(0, now, 0.3);
-      const src = crackle.source;
-      const surf = crackle.surfaceSource;
-      setTimeout(() => {
-        try { src.stop(); } catch (error) { ignoreAudioNodeError(error); }
-        try { surf.stop(); } catch (error) { ignoreAudioNodeError(error); }
-      }, 1200);
-    } catch (error) {
-      ignoreAudioNodeError(error);
-    }
-    crackleRef.current = null;
+  const handlePlayPause = () => {
+    if (playbackRef.current === "idle") void startAudio("synth");
+    else stopAudio();
   };
 
   const handleScratch = useCallback((velocity: number) => {
-    if (!audioContext || !strudelRef.current) return;
-    const { oscillators, mainGain } = strudelRef.current;
+    if (!audioContext || !synthRef.current) return;
+    const { oscillators, mainGain } = synthRef.current;
     const now = audioContext.currentTime;
     const speed = Math.abs(velocity);
 
@@ -351,7 +358,7 @@ const [easterEggAnalyser, setEasterEggAnalyser] = useState<AnalyserNode | null>(
     }
 
     // Filter sweep: brightness follows scratch speed for that wicki-wicki texture
-    const filter = scratchFilterRef.current;
+    const filter = audio?.filter;
     if (filter) {
       const freq = Math.max(300, Math.min(8000, 600 + speed * 700));
       filter.frequency.cancelScheduledValues(now);
@@ -371,81 +378,26 @@ const [easterEggAnalyser, setEasterEggAnalyser] = useState<AnalyserNode | null>(
       crackle.surfaceGain.gain.setTargetAtTime(surfaceTarget, now, 0.02);
       crackle.surfaceGain.gain.setTargetAtTime(0.04, now + 0.15, 0.3);
     }
-  }, [audioContext]);
+  }, [audioContext, audio]);
 
-  const handleNeedleChange = useCallback(async (isOnRecord: boolean) => {
-    if (isOnRecord && !isPlaying) {
-      if (!audioContext) {
-        toast.error("Audio system not ready. Please refresh the page.");
-        return;
-      }
-      if (audioContext.state === 'suspended') {
-        try {
-          await audioContext.resume();
-        } catch (error) {
-          console.error("Failed to resume audio context:", error);
-          toast.error("Failed to start audio");
-          return;
-        }
-      }
-      await evaluateCode();
-      setIsPlaying(true);
-    } else if (!isOnRecord && isPlaying) {
-      if (strudelRef.current) {
-        strudelRef.current.oscillators?.forEach((osc: OscillatorNode) => {
-          try { osc.stop(); } catch (error) { ignoreAudioNodeError(error); }
-        });
-        if (strudelRef.current.arpInterval) clearInterval(strudelRef.current.arpInterval);
-        strudelRef.current = null;
-      }
-      stopCrackle();
-      setIsPlaying(false);
-    }
-  }, [isPlaying, audioContext, evaluateCode]);
+  const handleNeedleChange = (isOnRecord: boolean) => {
+    if (isOnRecord && playbackRef.current === "idle") void startAudio("synth");
+    else if (!isOnRecord && (playbackRef.current === "synth" || playbackRef.current === "starting")) stopAudio();
+  };
 
   const handleReset = () => {
     setCode(DEFAULT_CODE);
-    toast.success("Code reset to default");
+    toast.success("Sample score reset");
   };
 
-  const handleEasterEgg = async () => {
-    setEasterEggCount(prev => prev + 1);
-    if (easterEggCount + 1 === 3) {
-      if (strudelRef.current) {
-        strudelRef.current.oscillators?.forEach((osc: OscillatorNode) => {
-          try { osc.stop(); } catch (error) { ignoreAudioNodeError(error); }
-        });
-        if (strudelRef.current.arpInterval) clearInterval(strudelRef.current.arpInterval);
-        strudelRef.current = null;
-      }
-      setIsPlaying(false);
-      if (!easterEggAudioRef.current) {
-        easterEggAudioRef.current = new Audio('/easter-egg.mp3');
-        easterEggAudioRef.current.volume = 0.7;
-      }
-      // Route easter egg audio through an analyser for beat-sync (only once per element)
-      if (audioContext) {
-        if (audioContext.state === 'suspended') await audioContext.resume();
-        if (!easterEggSourceRef.current) {
-          const source = audioContext.createMediaElementSource(easterEggAudioRef.current);
-          easterEggSourceRef.current = source;
-          const eeAnalyser = audioContext.createAnalyser();
-          eeAnalyser.fftSize = 256;
-          source.connect(eeAnalyser);
-          eeAnalyser.connect(audioContext.destination);
-          setEasterEggAnalyser(eeAnalyser);
-        }
-      }
-      easterEggAudioRef.current.play();
-      setEasterEggActive(true);
-      easterEggAudioRef.current.onended = () => {
-        setEasterEggActive(false);
-        setEasterEggAnalyser(null);
-      };
-      toast.success("🎵 Cymatic Connection — Easter Egg Unlocked!", { duration: 5000 });
+  const handleEasterEgg = () => {
+    if (easterEggActive || playbackRef.current === "starting") return;
+    if (easterEggCount === 2) {
       setEasterEggCount(0);
+      void startAudio("track");
     } else {
-      toast(`Click ${3 - (easterEggCount + 1)} more times...`, { duration: 1000 });
+      setEasterEggCount(easterEggCount + 1);
+      toast(`Click ${2 - easterEggCount} more times...`, { duration: 1000 });
     }
   };
 
@@ -470,7 +422,7 @@ const [easterEggAnalyser, setEasterEggAnalyser] = useState<AnalyserNode | null>(
       </div>
 
       {/* Easter egg visual effect overlay */}
-      {easterEggActive && (
+      {easterEggActive && !prefersReducedMotion && (
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
@@ -528,7 +480,7 @@ const [easterEggAnalyser, setEasterEggAnalyser] = useState<AnalyserNode | null>(
             </div>
           </div>
           <div className="nav-actions">
-            <span>Live code</span>
+            <span>Sample score</span>
             <span>Vinyl scratch</span>
             <span>Wave field</span>
               <button
@@ -556,17 +508,17 @@ const [easterEggAnalyser, setEasterEggAnalyser] = useState<AnalyserNode | null>(
               <p className="eyebrow">A playable quantum record</p>
               <h2>Spin the field. Hear the math bend.</h2>
               <p className="hero-subcopy">
-                A live-coded sound lab where vinyl movement, synthesized tones, and
+                A browser sound lab where vinyl movement, synthesized tones, and
                 quantum-inspired visual fields react as one instrument.
               </p>
               <div className="hero-metrics" aria-label="Studio capabilities">
                 <div>
                   <strong>09</strong>
-                  <span>pattern layers</span>
+                  <span>sample layers</span>
                 </div>
                 <div>
                   <strong>120</strong>
-                  <span>bpm field</span>
+                  <span>bpm in sample</span>
                 </div>
                 <div>
                   <strong>3D</strong>
@@ -584,11 +536,12 @@ const [easterEggAnalyser, setEasterEggAnalyser] = useState<AnalyserNode | null>(
               </div>
               <div className="control-dock">
                 <Controls
-                  isPlaying={isPlaying}
+                  isPlaying={playback === "synth" || playback === "track"}
+                  isStarting={playback === "starting"}
                   onPlayPause={handlePlayPause}
                   onReset={handleReset}
                 />
-                <p>Drag the needle onto the record. Drag the record while playing to scratch.</p>
+                <p>Press Play or lower the needle to start the built-in sound. Drag the record to scratch. Pause stops any studio audio.</p>
               </div>
             </div>
           </motion.section>
@@ -600,13 +553,13 @@ const [easterEggAnalyser, setEasterEggAnalyser] = useState<AnalyserNode | null>(
               <span>pitch bend</span>
               <span>resonance</span>
               <span>field vision</span>
-              <span>live code</span>
+              <span>sample score</span>
               <span>spin state</span>
               <span>surface noise</span>
               <span>pitch bend</span>
               <span>resonance</span>
               <span>field vision</span>
-              <span>live code</span>
+              <span>sample score</span>
             </div>
           </section>
 
@@ -619,8 +572,8 @@ const [easterEggAnalyser, setEasterEggAnalyser] = useState<AnalyserNode | null>(
               ],
               [
                 "02",
-                "Generative score",
-                "The Strudel-inspired canvas keeps the composition visible, editable, and central.",
+                "Editable sample score",
+                "Explore and edit a Strudel-inspired score. Playback uses the built-in synth, not this text.",
               ],
               [
                 "03",
@@ -672,12 +625,12 @@ const [easterEggAnalyser, setEasterEggAnalyser] = useState<AnalyserNode | null>(
                     <Code2 className="w-4 h-4" />
                     <span>Sonic code canvas</span>
                   </div>
-                  <h3>Compose the resonance engine.</h3>
+                  <h3>Explore the sample score.</h3>
                 </div>
                 <div className="status-pills">
-                  <span>
+                  <span role="status">
                     <Radio className="w-3.5 h-3.5" />
-                    {isPlaying ? "Live" : "Idle"}
+                    {playback === "starting" ? "Starting" : easterEggActive ? "Studio track" : isPlaying ? "Built-in synth" : "Idle"}
                   </span>
                   <span>
                     <Music className="w-3.5 h-3.5" />
@@ -694,7 +647,7 @@ const [easterEggAnalyser, setEasterEggAnalyser] = useState<AnalyserNode | null>(
           {/* Footer */}
           <footer className="showcase-footer">
             <span>Gesamtkunstwerk studio</span>
-            <span>Quantum sound, vinyl touch, live code.</span>
+            <span>Quantum-inspired sound, vinyl touch, sample score.</span>
           </footer>
         </main>
       </div>
