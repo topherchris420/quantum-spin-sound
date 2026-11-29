@@ -4,7 +4,7 @@
 
 This experimental browser instrument from [Vers3Dynamics](https://vers3dynamics.com/) pairs a digital vinyl deck with a Web Audio synthesizer. As your gesture changes the pitch and filter, follow the sound in the waveform, spectrogram, and animated field.
 
-**[Enter the studio →](https://bell-labs.vercel.app/)** · [Get it running locally](#run-locally) · [What actually works](#what-actually-works) · [Inside the instrument](#inside-the-instrument) · [Known gaps](#known-gaps)
+**[Enter the studio →](https://bell-labs.vercel.app/)** · [Try the listening study](https://bell-labs.vercel.app/#two-paths) · [Get it running locally](#run-locally) · [What actually works](#what-actually-works) · [Inside the instrument](#inside-the-instrument) · [Known gaps](#known-gaps)
 
 ## Try it in one minute
 
@@ -15,6 +15,10 @@ This experimental browser instrument from [Vers3Dynamics](https://vers3dynamics.
 5. **Change the view.** Explore the display, layout and theme; turn down the volume before experimenting with scratch gestures.
 
 No account or AI model is required. As with other Web Audio experiences, playback depends on browser audio permissions and user interaction.
+
+## Same six notes, two paths
+
+In the [listening study](https://bell-labs.vercel.app/#two-paths), play A and B before opening the diagrams. One phrase follows the repeating decimal digits of 1/7; the other follows doubling modulo 9. The notes, tone and timing stay fixed, so the only musical change is the order. This is a sonification, not a model of a physical vortex or a claim about universal tuning. The diagrams work without sound.
 
 ## What actually works
 

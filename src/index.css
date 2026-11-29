@@ -908,3 +908,21 @@
     background: hsl(var(--muted-foreground) / 0.5);
   }
 }
+
+/* A compact listening card, in the same visual system as the instrument. */
+.study-nav { text-decoration: underline; text-underline-offset: .2em; }
+.listening-study { padding: clamp(1rem, 3vw, 2.25rem); border-radius: 1.35rem; scroll-margin-top: 1.2rem; }
+.listening-study h2 { margin: .35rem 0 .6rem; font-size: clamp(1.45rem, 3vw, 2.2rem); font-weight: 650; line-height: 1.15; }
+.listening-study p { max-width: 66ch; }
+.listening-controls { display: flex; flex-wrap: wrap; gap: .65rem; margin: 1rem 0 .6rem; }
+.listening-controls button, .listening-study summary { min-height: 44px; }
+.listening-controls button { padding: .4rem 1rem; border: 1px solid hsl(var(--border)); border-radius: 1.5rem; }
+.listening-controls button:not(:disabled):hover { background: hsl(var(--accent) / .15); }
+.listening-controls button:disabled { opacity: .58; }
+.listening-status { font-size: .875rem; min-height: 1.4em; }
+.listening-study summary { align-content: center; text-decoration: underline; text-underline-offset: .2em; cursor: pointer; width: fit-content; margin-top: .45rem; }
+.listening-orbits { display: flex; flex-wrap: wrap; gap: 1rem 2rem; margin: .4rem 0 1rem; }
+.listening-orbit { margin: 0; min-width: min(100%, 13rem); }
+.listening-orbit svg { display: block; max-width: 100%; }
+.listening-study details p + p { margin-top: .65rem; }
+.listening-study details a { text-decoration: underline; text-underline-offset: .2em; }
