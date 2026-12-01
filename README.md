@@ -20,6 +20,10 @@ No account or AI model is required. As with other Web Audio experiences, playbac
 
 In the [listening study](https://bell-labs.vercel.app/#two-paths), play A and B before opening the diagrams. One phrase follows the repeating decimal digits of 1/7; the other follows doubling modulo 9. The notes, tone and timing stay fixed, so the only musical change is the order. This is a sonification, not a model of a physical vortex or a claim about universal tuning. The diagrams work without sound.
 
+## Seventy-two counts, two orders
+
+A [second study](https://bell-labs.vercel.app/#seventy-two-counts) plays the legion counts that the *Goetia* gives its seventy-two spirits, one note per spirit, from 6 legions at G3 to Paimon's 200 at G5. One phrase keeps the book's order; the other plays the same counts shuffled once with a fixed seed (1916), which leaves only Forneus in place. Which button plays which is decided at random on each visit, and the answer sits behind a reveal. The counts are copied from [Vanta's checked dataset](https://github.com/topherchris420/vanta/blob/b6710116c7ca62cad4f8ef5d2242c6caf81e7676/data/goetia/spirits.json), read from the 1916 printing, and the [tests](tests/legion-study.test.js) pin them. The pitch mapping is a creative choice; telling the phrases apart, or failing to, is a result either way, and nothing here claims the book orders its spirits as a melody.
+
 ## What actually works
 
 | Part | Current implementation | Evidence in the code |
