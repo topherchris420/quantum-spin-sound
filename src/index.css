@@ -926,3 +926,9 @@
 .listening-orbit svg { display: block; max-width: 100%; }
 .listening-study details p + p { margin-top: .65rem; }
 .listening-study details a { text-decoration: underline; text-underline-offset: .2em; }
+
+/* Seventy-two counts: two bar contours drawn on the same scale as the pitches. */
+.legion-contours { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 1rem 2rem; margin: .6rem 0 1rem; }
+.legion-contour { margin: 0; min-width: 0; }
+.legion-contour svg { display: block; width: 100%; height: 5.25rem; }
+.legion-contour figcaption { margin-top: .4rem; font-size: .875rem; overflow-wrap: anywhere; }

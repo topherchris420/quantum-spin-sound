@@ -1,7 +1,9 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { VinylPlayer } from "@/components/VinylPlayer";
 import { ListeningStudy } from "@/components/ListeningStudy";
+import { LegionStudy } from "@/components/LegionStudy";
 import { studyNotes, type StudyPath } from "@/lib/listening-study";
+import { legionNotes, type LegionPath } from "@/lib/legion-study";
 import { CodeEditor } from "@/components/CodeEditor";
 import { AudioVisualizer } from "@/components/AudioVisualizer";
 import { EnhancedVisualizer } from "@/components/EnhancedVisualizer";
@@ -46,11 +48,19 @@ type AudioCapableWindow = Window & {
   webkitAudioContext?: typeof AudioContext;
 };
 
-type AudioMode = "synth" | "track" | StudyPath;
+type AudioMode = "synth" | "track" | StudyPath | LegionPath;
 type Playback = "idle" | "starting" | AudioMode;
 
-function isStudy(mode: Playback | null): mode is StudyPath {
+function isPairStudy(mode: Playback | null): mode is StudyPath {
   return mode === "study-a" || mode === "study-b";
+}
+
+function isLegionStudy(mode: Playback | null): mode is LegionPath {
+  return mode === "legions-book" || mode === "legions-shuffled";
+}
+
+function isStudy(mode: Playback | null): mode is StudyPath | LegionPath {
+  return isPairStudy(mode) || isLegionStudy(mode);
 }
 
 type SynthRuntime = {
@@ -105,7 +115,8 @@ const Index = () => {
   const analyser = audio?.analyser ?? null;
   const isPlaying = playback === "synth";
   const easterEggActive = playback === "track";
-  const studyStarting = playback === "starting" && isStudy(pendingModeRef.current);
+  const studyStarting = playback === "starting" && isPairStudy(pendingModeRef.current);
+  const legionStarting = playback === "starting" && isLegionStudy(pendingModeRef.current);
 
   const stopAudio = useCallback((updateView = true) => {
     operationRef.current++;
@@ -325,7 +336,7 @@ const Index = () => {
         studyRef.current = runtime;
         bus.connect(analyser);
         const origin = context.currentTime + 0.06;
-        const notes = studyNotes(mode);
+        const notes = isLegionStudy(mode) ? legionNotes(mode) : studyNotes(mode);
         notes.forEach((note, i) => {
           const oscillator = context.createOscillator();
           const envelope = context.createGain();
@@ -378,7 +389,8 @@ const Index = () => {
   };
 
   useEffect(() => {
-    if (window.location.hash === "#two-paths") document.getElementById("two-paths")?.scrollIntoView();
+    const target = window.location.hash.slice(1);
+    if (target === "two-paths" || target === "seventy-two-counts") document.getElementById(target)?.scrollIntoView();
   }, []);
 
   const handlePlayPause = () => {
@@ -604,11 +616,20 @@ const Index = () => {
           </motion.section>
 
           <ListeningStudy
-            active={isStudy(playback) ? playback : null}
+            active={isPairStudy(playback) ? playback : null}
             starting={studyStarting}
             play={(path) => void startAudio(path)}
             stop={() => {
-              if (isStudy(playbackRef.current) || isStudy(pendingModeRef.current)) stopAudio();
+              if (isPairStudy(playbackRef.current) || isPairStudy(pendingModeRef.current)) stopAudio();
+            }}
+          />
+
+          <LegionStudy
+            active={isLegionStudy(playback) ? playback : null}
+            starting={legionStarting}
+            play={(path) => void startAudio(path)}
+            stop={() => {
+              if (isLegionStudy(playbackRef.current) || isLegionStudy(pendingModeRef.current)) stopAudio();
             }}
           />
 
