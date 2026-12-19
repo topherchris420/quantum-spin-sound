@@ -1,0 +1,697 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>E.A.T. // Cymatic Tribunal — Vers3Dynamics</title>
+<style>
+  :root {
+    --ink: #000; --paper: #fff; --rule: 3px solid var(--ink); --thin: 1px solid var(--ink);
+    --mono: "IBM Plex Mono", "JetBrains Mono", "Menlo", "Consolas", "Courier New", monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--paper); color: var(--ink); font-family: var(--mono); }
+  body { padding: 14px; font-size: 12px; letter-spacing: 0.02em; }
+  h1, h2, h3 { margin: 0; font-weight: 700; text-transform: uppercase; }
+  button, select, input { font-family: var(--mono); }
+
+  header {
+    display: grid; grid-template-columns: auto 1fr auto; gap: 18px; align-items: end;
+    border: var(--rule); padding: 10px 14px; margin-bottom: 14px;
+  }
+  header .mark { font-size: 28px; line-height: 1; letter-spacing: 0.08em; }
+  header .mark small { display: block; font-size: 10px; letter-spacing: 0.25em; margin-top: 4px; }
+  header .title { font-size: 13px; text-transform: uppercase; }
+  header .title b { font-size: 18px; display: block; letter-spacing: 0.06em; }
+  .lamps { display: flex; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+  .lamp { border: var(--thin); padding: 3px 7px; text-transform: uppercase; font-size: 10px; white-space: nowrap; }
+  .lamp::before { content: "○ "; }
+  .lamp.on { background: var(--ink); color: var(--paper); }
+  .lamp.on::before { content: "● "; }
+
+  main { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(320px, 1fr); gap: 14px; }
+  .panel { border: var(--rule); position: relative; }
+  .panel > h2 {
+    font-size: 11px; letter-spacing: 0.18em; border-bottom: var(--rule); padding: 6px 10px;
+    display: flex; justify-content: space-between; gap: 10px;
+  }
+  .panel > h2 span { font-weight: 400; letter-spacing: 0.05em; }
+  .col { display: grid; gap: 14px; align-content: start; }
+
+  #plate-wrap { background: var(--ink); aspect-ratio: 1 / 1; position: relative; }
+  #plate { width: 100%; height: 100%; display: block; image-rendering: auto; }
+  #plate-wrap .reg { position: absolute; color: var(--paper); font-size: 10px; letter-spacing: 0.15em; opacity: 0.85; }
+  #plate-wrap .tl { top: 8px; left: 10px; } #plate-wrap .tr { top: 8px; right: 10px; text-align: right; }
+  #plate-wrap .bl { bottom: 8px; left: 10px; } #plate-wrap .br { bottom: 8px; right: 10px; text-align: right; }
+  #plate-wrap.dim #plate { opacity: 0.35; }
+
+  .meters { padding: 10px; display: grid; gap: 9px; }
+  .meter { display: grid; grid-template-columns: 118px 1fr 52px; align-items: center; gap: 8px; }
+  .meter label { text-transform: uppercase; font-size: 11px; }
+  .bar { height: 16px; border: 2px solid var(--ink); position: relative; overflow: hidden; }
+  .bar i { position: absolute; inset: 0 auto 0 0; background: var(--ink); width: 0%; }
+  .bar .tick { position: absolute; top: -2px; bottom: -2px; width: 0; border-left: 2px dashed var(--ink); mix-blend-mode: difference; }
+  .bar.center i { left: 50%; width: 0; }
+  .bar.center::after { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; border-left: 1px solid var(--ink); }
+  .meter output { text-align: right; font-variant-numeric: tabular-nums; font-size: 13px; font-weight: 700; }
+  .readout { display: grid; grid-template-columns: repeat(3, 1fr); border-top: var(--thin); }
+  .readout div { padding: 6px 10px; border-right: var(--thin); text-transform: uppercase; font-size: 10px; }
+  .readout div:last-child { border-right: 0; }
+  .readout b { display: block; font-size: 13px; margin-top: 2px; }
+  #scope { width: 100%; height: 150px; display: block; border-top: var(--rule); }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; padding: 6px 10px; border-top: var(--thin); font-size: 10px; text-transform: uppercase; }
+  .legend em { font-style: normal; display: inline-block; width: 22px; vertical-align: middle; margin-right: 4px; border-top: 2px solid var(--ink); }
+  .legend .b em { border-top-style: dashed; } .legend .s em { border-top-width: 4px; } .legend .t em { border-top-style: dotted; border-top-width: 3px; }
+
+  .controls { padding: 10px; display: grid; gap: 10px; }
+  #toggle {
+    width: 100%; padding: 16px; font-size: 18px; font-weight: 700; letter-spacing: 0.25em;
+    background: var(--paper); color: var(--ink); border: var(--rule); cursor: pointer; text-transform: uppercase;
+  }
+  #toggle.live { background: var(--ink); color: var(--paper); }
+  #toggle:focus-visible, .btn:focus-visible, select:focus-visible, input:focus-visible { outline: 3px dashed var(--ink); outline-offset: 3px; }
+  .row { display: grid; grid-template-columns: 118px 1fr; gap: 8px; align-items: center; }
+  .row label { text-transform: uppercase; font-size: 11px; }
+  select { border: 2px solid var(--ink); background: var(--paper); padding: 5px; border-radius: 0; font-size: 12px; }
+  input[type=range] { accent-color: #000; width: 100%; }
+  .btn { border: 2px solid var(--ink); background: var(--paper); padding: 7px 10px; cursor: pointer; text-transform: uppercase; letter-spacing: 0.12em; font-weight: 700; }
+  .btn:active { background: var(--ink); color: var(--paper); }
+  .note { font-size: 10.5px; line-height: 1.45; border-top: var(--thin); padding-top: 8px; min-height: 2.9em; }
+
+  #telex {
+    height: min(62vh, 640px); overflow-y: auto; padding: 12px 14px 30px;
+    background: repeating-linear-gradient(0deg, #fff 0 23px, #f4f4f4 23px 24px);
+  }
+  .slip { border: 2px solid var(--ink); background: var(--paper); margin: 0 0 16px; padding: 10px 12px 8px; position: relative; }
+  .slip::before, .slip::after {
+    content: ""; position: absolute; left: -2px; right: -2px; height: 8px;
+    background: radial-gradient(circle at 5px 4px, #fff 3px, transparent 3.5px) repeat-x; background-size: 10px 8px;
+  }
+  .slip::before { top: -6px; } .slip::after { bottom: -6px; }
+  .slip .head { display: flex; justify-content: space-between; border-bottom: 2px dashed var(--ink); padding-bottom: 5px; margin-bottom: 6px; font-weight: 700; }
+  .slip .trig { font-size: 10.5px; text-transform: uppercase; margin-bottom: 6px; }
+  .slip .snap { font-size: 10.5px; border-bottom: 1px dashed var(--ink); padding-bottom: 6px; margin-bottom: 6px; font-variant-numeric: tabular-nums; }
+  .turn { margin: 7px 0; line-height: 1.45; }
+  .turn .who { font-weight: 700; text-transform: uppercase; }
+  .turn .who small { font-weight: 400; letter-spacing: 0.06em; }
+  .turn .txt::after { content: "▌"; animation: blink 0.8s steps(1) infinite; }
+  .turn.done .txt::after { content: ""; }
+  .stamp { display: inline-block; margin-top: 6px; padding: 3px 10px; border: 3px solid var(--ink); font-weight: 700; letter-spacing: 0.3em; transform: rotate(-2deg); }
+  .stamp.PASS { background: var(--ink); color: var(--paper); }
+  .stamp.UNCERTAIN { border-style: dashed; }
+  .slip .foot { font-size: 9.5px; text-align: center; letter-spacing: 0.3em; margin-top: 8px; }
+  .empty { opacity: 0.7; line-height: 1.6; }
+  @keyframes blink { 50% { opacity: 0; } }
+
+  footer { margin-top: 14px; border: var(--rule); padding: 8px 12px; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 10px; text-transform: uppercase; letter-spacing: 0.12em; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+  @media (max-width: 900px) {
+    main { grid-template-columns: 1fr; }
+    header { grid-template-columns: 1fr; }
+    .lamps { justify-content: flex-start; }
+    #telex { height: 52vh; }
+  }
+  @media (prefers-reduced-motion: reduce) { .turn .txt::after { animation: none; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="mark">E.A.T.<small>Vers3Dynamics</small></div>
+  <div class="title"><b>Experiment 04: Cymatic Tribunal</b>Motion × breath → lead-lag → debate → standing wave</div>
+  <div class="lamps" aria-live="polite">
+    <span class="lamp" id="lamp-ws">Link</span>
+    <span class="lamp" id="lamp-src">Source</span>
+    <span class="lamp" id="lamp-llm">Tribunal</span>
+  </div>
+</header>
+
+<main>
+  <div class="col">
+    <section class="panel">
+      <h2>Fig. 1 — Cymatic plate <span id="mode-label">Chladni modes</span></h2>
+      <div id="plate-wrap" class="dim">
+        <canvas id="plate" width="720" height="720" aria-label="Cymatic interference pattern driven by the telemetry"></canvas>
+        <div class="reg tl" id="reg-mode">n 1.00 · m 2.00</div>
+        <div class="reg tr" id="reg-fps">— fps</div>
+        <div class="reg bl">Stream_A ⟷ Stream_B</div>
+        <div class="reg br" id="reg-lead">In phase</div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Fig. 2 — Telemetry <span id="tele-rate">30 Hz · 5 s window</span></h2>
+      <div class="meters">
+        <div class="meter"><label for="m-sync">sync_score</label><div class="bar"><i id="bar-sync"></i><span class="tick" style="left:50%"></span></div><output id="m-sync">0.00</output></div>
+        <div class="meter"><label for="m-phase">phase_lag</label><div class="bar center"><i id="bar-phase"></i></div><output id="m-phase">0.50</output></div>
+        <div class="meter"><label for="m-tension">tension_index</label><div class="bar"><i id="bar-tension"></i><span class="tick" style="left:75%"></span></div><output id="m-tension">0.00</output></div>
+      </div>
+      <div class="readout">
+        <div>Lead<b id="r-lead">—</b></div>
+        <div>Pitch<b id="r-pitch">—</b></div>
+        <div>Debates<b id="r-debates">0</b></div>
+      </div>
+      <canvas id="scope" aria-label="Five second scope of both streams, sync and tension"></canvas>
+      <div class="legend">
+        <span class="a"><em></em>Stream_A motion</span><span class="b"><em></em>Stream_B sound</span>
+        <span class="s"><em></em>Sync</span><span class="t"><em></em>Tension</span><span>— — 0.75 trigger</span>
+      </div>
+    </section>
+  </div>
+
+  <div class="col">
+    <section class="panel">
+      <h2>Control <span id="tick">tick — ms</span></h2>
+      <div class="controls">
+        <button id="toggle" aria-pressed="false">Start</button>
+        <div class="row"><label for="source">Capture</label>
+          <select id="source">
+            <option value="local">Local (Python camera + mic)</option>
+            <option value="browser">Browser (camera + mic here)</option>
+            <option value="synthetic">Synthetic performer</option>
+          </select>
+        </div>
+        <div class="row"><label for="volume">Drone level</label><input id="volume" type="range" min="0" max="1" step="0.01" value="0.35"></div>
+        <div class="row"><label>Tribunal</label><button class="btn" id="convene">Convene now</button></div>
+        <div class="note" id="note" role="status">Connecting to the instrument…</div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Telex — R.A.I.N. tribunal <span id="llm-label">—</span></h2>
+      <div id="telex" aria-live="polite">
+        <p class="empty">No debate yet. The tribunal convenes when tension_index crosses 0.75 or sync_score moves by more than 0.40 within 3 s. Press “Convene now” to call one by hand.</p>
+      </div>
+    </section>
+  </div>
+</main>
+
+<footer>
+  <span>Layer 1 capture · Layer 2 DRR lead-lag · Layer 3 R.A.I.N. tribunal · Layer 4 Orpheus / ECHO</span>
+  <span>Local-first · nothing leaves this machine</span>
+</footer>
+
+<script>
+"use strict";
+/* =========================================================================================
+   Shared state
+   ========================================================================================= */
+const $ = (id) => document.getElementById(id);
+const clamp01 = (x) => Math.max(0, Math.min(1, Number.isFinite(x) ? x : 0));
+const target = { sync: 0, phase: 0.5, tension: 0, a: 0, b: 0, lag: 0, pitch: 0 };
+const smooth = { sync: 0, phase: 0.5, tension: 0 };
+const HISTORY = 150;                      // 5 s at 30 Hz
+const hist = { a: [], b: [], sync: [], tension: [] };
+let running = false;
+let server = { source: null, ready: false };
+let lastTelemetry = 0;
+
+/* =========================================================================================
+   Layer 4a: cymatic plate (WebGL with a 2D canvas fallback)
+   ========================================================================================= */
+const FRAG = `
+precision highp float;
+uniform vec2 uRes; uniform float uTime, uSync, uPhase, uTension, uN, uM, uLive;
+const float PI = 3.14159265;
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float noise(vec2 p) {
+  vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+}
+float chladni(vec2 p, float n, float m) {
+  return cos(n * PI * p.x) * cos(m * PI * p.y) - cos(m * PI * p.x) * cos(n * PI * p.y);
+}
+void main() {
+  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y) * 2.0;
+  float lead = (uPhase - 0.5) * 2.0;                       // -1 sound leads .. +1 motion leads
+  float ang = lead * 0.6 + 0.05 * sin(uTime * 0.2);
+  mat2 rot = mat2(cos(ang), -sin(ang), sin(ang), cos(ang));
+  vec2 p = rot * uv * 1.15;
+  p += uTension * 0.035 * (vec2(noise(p * 9.0 + uTime * 7.0), noise(p * 9.0 - uTime * 6.0)) - 0.5);
+  float a = chladni(p, uN, uM);
+  float b = chladni(p, uM + 1.0, uN + 0.5);
+  float w = 0.5 + 0.5 * lead;
+  float f = mix(a, b, w * 0.6) * (0.85 + 0.15 * cos(uTime * (1.5 + uSync * 3.0)));
+  float width = 0.025 + 0.09 * (1.0 - uSync) + 0.05 * uTension;
+  float line = 1.0 - smoothstep(0.0, width, abs(f));
+  float grain = hash(floor(gl_FragCoord.xy / 1.5) + floor(uTime * (6.0 + 40.0 * uTension)));
+  float sand = step(grain, line * (0.55 + 0.45 * uSync) + 0.015);
+  float halo = 0.10 * line;
+  float plate = step(max(abs(uv.x), abs(uv.y)), 0.885);
+  float frame = step(0.895, max(abs(uv.x), abs(uv.y))) * step(max(abs(uv.x), abs(uv.y)), 0.905);
+  float c = (sand + halo) * plate * mix(0.35, 1.0, uLive) + frame;
+  gl_FragColor = vec4(vec3(clamp(c, 0.0, 1.0)), 1.0);
+}`;
+const VERT = `attribute vec2 p; void main() { gl_Position = vec4(p, 0.0, 1.0); }`;
+
+class Plate {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.n = 1; this.m = 2;
+    this.gl = canvas.getContext("webgl", { antialias: false, preserveDrawingBuffer: false });
+    this.mode = this.gl && this.initGL() ? "webgl" : "2d";
+    if (this.mode === "2d") this.init2D();
+  }
+  initGL() {
+    const gl = this.gl;
+    const sh = (type, src) => {
+      const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) { console.warn(gl.getShaderInfoLog(s)); return null; }
+      return s;
+    };
+    const vs = sh(gl.VERTEX_SHADER, VERT), fs = sh(gl.FRAGMENT_SHADER, FRAG);
+    if (!vs || !fs) return false;
+    const prog = gl.createProgram();
+    gl.attachShader(prog, vs); gl.attachShader(prog, fs); gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return false;
+    gl.useProgram(prog);
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(prog, "p");
+    gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    this.u = {};
+    for (const k of ["uRes", "uTime", "uSync", "uPhase", "uTension", "uN", "uM", "uLive"]) this.u[k] = gl.getUniformLocation(prog, k);
+    return true;
+  }
+  init2D() {
+    this.ctx = this.canvas.getContext("2d");
+    this.small = document.createElement("canvas");
+    this.small.width = this.small.height = 220;
+    this.sctx = this.small.getContext("2d");
+    this.img = this.sctx.createImageData(220, 220);
+  }
+  resize() {
+    const r = this.canvas.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const size = Math.min(1000, Math.max(200, Math.round(Math.min(r.width, r.height) * dpr)));
+    if (this.mode === "webgl" && (this.canvas.width !== size)) { this.canvas.width = size; this.canvas.height = size; }
+  }
+  draw(t, s, live) {
+    // modes drift toward targets so the pattern morphs instead of jumping
+    const nT = 1 + 5 * s.sync, mT = nT + 1 + 3.5 * s.tension;
+    this.n += (nT - this.n) * 0.04; this.m += (mT - this.m) * 0.04;
+    if (this.mode === "webgl") {
+      const gl = this.gl;
+      gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+      gl.uniform2f(this.u.uRes, this.canvas.width, this.canvas.height);
+      gl.uniform1f(this.u.uTime, t); gl.uniform1f(this.u.uSync, s.sync); gl.uniform1f(this.u.uPhase, s.phase);
+      gl.uniform1f(this.u.uTension, s.tension); gl.uniform1f(this.u.uN, this.n); gl.uniform1f(this.u.uM, this.m);
+      gl.uniform1f(this.u.uLive, live ? 1 : 0);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    } else {
+      this.draw2D(t, s, live);
+    }
+  }
+  draw2D(t, s, live) {
+    const N = 220, d = this.img.data, PI = Math.PI;
+    const lead = (s.phase - 0.5) * 2, ang = lead * 0.6, ca = Math.cos(ang), sa = Math.sin(ang);
+    const width = 0.025 + 0.09 * (1 - s.sync) + 0.05 * s.tension;
+    const breathe = 0.85 + 0.15 * Math.cos(t * (1.5 + s.sync * 3));
+    const w = (0.5 + 0.5 * lead) * 0.6, gain = live ? 1 : 0.35;
+    for (let y = 0; y < N; y++) {
+      for (let x = 0; x < N; x++) {
+        const ux = (x / N) * 2 - 1, uy = 1 - (y / N) * 2;
+        let px = (ca * ux - sa * uy) * 1.15, py = (sa * ux + ca * uy) * 1.15;
+        px += s.tension * 0.03 * (Math.random() - 0.5); py += s.tension * 0.03 * (Math.random() - 0.5);
+        const ch = (n, m) => Math.cos(n * PI * px) * Math.cos(m * PI * py) - Math.cos(m * PI * px) * Math.cos(n * PI * py);
+        const f = (ch(this.n, this.m) * (1 - w) + ch(this.m + 1, this.n + 0.5) * w) * breathe;
+        const line = 1 - Math.min(1, Math.abs(f) / width);
+        const edge = Math.max(Math.abs(ux), Math.abs(uy));
+        let c = Math.random() < line * (0.55 + 0.45 * s.sync) + 0.015 ? 255 : 0;
+        c = edge > 0.885 ? (edge > 0.895 && edge < 0.905 ? 255 : 0) : c * gain;
+        const i = (y * N + x) * 4; d[i] = d[i + 1] = d[i + 2] = c; d[i + 3] = 255;
+      }
+    }
+    this.sctx.putImageData(this.img, 0, 0);
+    this.ctx.imageSmoothingEnabled = false;
+    this.ctx.drawImage(this.small, 0, 0, this.canvas.width, this.canvas.height);
+  }
+}
+
+/* =========================================================================================
+   Layer 4b: WebAudio harmonic drone
+   ========================================================================================= */
+class Drone {
+  constructor() { this.ctx = null; this.level = 0.35; }
+  async start() {
+    if (!this.ctx) this.build();
+    if (this.ctx.state !== "running") await this.ctx.resume();
+    this.master.gain.setTargetAtTime(this.level * 0.22, this.ctx.currentTime, 0.8);
+  }
+  stop() {
+    if (!this.ctx) return;
+    this.master.gain.setTargetAtTime(0, this.ctx.currentTime, 0.25);
+  }
+  setLevel(v) {
+    this.level = v;
+    if (this.ctx && running) this.master.gain.setTargetAtTime(v * 0.22, this.ctx.currentTime, 0.15);
+  }
+  build() {
+    const ctx = this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    this.master = ctx.createGain(); this.master.gain.value = 0;
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -18; comp.ratio.value = 4;
+    this.filter = ctx.createBiquadFilter(); this.filter.type = "lowpass"; this.filter.frequency.value = 600; this.filter.Q.value = 1;
+    this.pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+    // partials: fundamental, octave, twelfth, a detuned fifth for beating
+    this.partials = [
+      { ratio: 1, type: "sine", gain: 0.55, detune: 0 },
+      { ratio: 2, type: "triangle", gain: 0.22, detune: 3 },
+      { ratio: 3, type: "sine", gain: 0.12, detune: -4 },
+      { ratio: 1.5, type: "sawtooth", gain: 0.05, detune: 7 },
+      { ratio: 0.5, type: "sine", gain: 0.25, detune: 0 },
+    ].map((p) => {
+      const osc = ctx.createOscillator(), g = ctx.createGain();
+      osc.type = p.type; osc.frequency.value = 110 * p.ratio; osc.detune.value = p.detune;
+      g.gain.value = p.gain; osc.connect(g).connect(this.filter); osc.start();
+      return { ...p, osc, g };
+    });
+    // breath: band-passed noise whose level follows tension
+    const len = ctx.sampleRate * 2, buf = ctx.createBuffer(1, len, ctx.sampleRate), ch = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
+    const noise = ctx.createBufferSource(); noise.buffer = buf; noise.loop = true;
+    this.noiseFilter = ctx.createBiquadFilter(); this.noiseFilter.type = "bandpass"; this.noiseFilter.frequency.value = 900; this.noiseFilter.Q.value = 3;
+    this.noiseGain = ctx.createGain(); this.noiseGain.gain.value = 0;
+    noise.connect(this.noiseFilter).connect(this.noiseGain).connect(this.filter); noise.start();
+    // slow tremolo deepens with tension
+    this.lfo = ctx.createOscillator(); this.lfoGain = ctx.createGain();
+    this.lfo.frequency.value = 0.2; this.lfoGain.gain.value = 0;
+    this.trem = ctx.createGain(); this.trem.gain.value = 1;
+    this.lfo.connect(this.lfoGain).connect(this.trem.gain); this.lfo.start();
+    const chain = this.filter.connect(this.trem);
+    (this.pan ? chain.connect(this.pan) : chain).connect(this.master).connect(comp).connect(ctx.destination);
+  }
+  update(s) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime, tc = 0.12;
+    const f0 = 110 * Math.pow(2, (s.sync * 7 + (s.phase - 0.5) * 2) / 12);    // up to a fifth above A2
+    for (const p of this.partials) {
+      p.osc.frequency.setTargetAtTime(f0 * p.ratio, t, 0.25);
+      p.osc.detune.setTargetAtTime(p.detune * (1 + 6 * s.tension), t, tc);
+    }
+    this.filter.frequency.setTargetAtTime(250 + 2200 * s.sync + 900 * s.tension, t, tc);
+    this.filter.Q.setTargetAtTime(0.7 + 16 * s.tension, t, tc);
+    if (this.pan) this.pan.pan.setTargetAtTime((s.phase - 0.5) * 1.6, t, 0.2);
+    this.noiseGain.gain.setTargetAtTime(0.02 + 0.10 * s.tension, t, tc);
+    this.noiseFilter.frequency.setTargetAtTime(500 + 2500 * s.tension, t, tc);
+    this.lfo.frequency.setTargetAtTime(0.2 + 6 * s.tension, t, tc);
+    this.lfoGain.gain.setTargetAtTime(0.35 * s.tension, t, tc);
+  }
+}
+
+/* =========================================================================================
+   Layer 1 (browser variant): getUserMedia frame differencing + mic RMS and pitch
+   ========================================================================================= */
+class BrowserCapture {
+  constructor(send) { this.send = send; this.active = false; }
+  async start() {
+    this.stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: 320, height: 240, frameRate: 30 },
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+    });
+    this.video = document.createElement("video");
+    this.video.muted = true; this.video.playsInline = true; this.video.srcObject = this.stream;
+    await this.video.play();
+    this.canvas = document.createElement("canvas"); this.canvas.width = 80; this.canvas.height = 60;
+    this.cctx = this.canvas.getContext("2d", { willReadFrequently: true });
+    this.prev = null;
+    this.actx = new (window.AudioContext || window.webkitAudioContext)();
+    const src = this.actx.createMediaStreamSource(this.stream);
+    this.analyser = this.actx.createAnalyser(); this.analyser.fftSize = 2048;
+    src.connect(this.analyser);
+    this.buf = new Float32Array(this.analyser.fftSize);
+    this.active = true;
+    this.timer = setInterval(() => this.sample(), 1000 / 30);
+  }
+  stop() {
+    this.active = false;
+    clearInterval(this.timer);
+    if (this.stream) this.stream.getTracks().forEach((t) => t.stop());
+    if (this.actx) this.actx.close();
+    this.stream = this.actx = null;
+  }
+  sample() {
+    if (!this.active) return;
+    this.cctx.drawImage(this.video, 0, 0, 80, 60);
+    const px = this.cctx.getImageData(0, 0, 80, 60).data;
+    const gray = new Float32Array(80 * 60);
+    for (let i = 0, j = 0; i < px.length; i += 4, j++) gray[j] = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
+    let motion = 0;
+    if (this.prev) { for (let j = 0; j < gray.length; j++) motion += Math.abs(gray[j] - this.prev[j]); motion /= gray.length * 255; }
+    this.prev = gray;
+    this.analyser.getFloatTimeDomainData(this.buf);
+    let sum = 0; for (let i = 0; i < this.buf.length; i++) sum += this.buf[i] * this.buf[i];
+    const rms = Math.sqrt(sum / this.buf.length);
+    const pitch = rms > 0.01 ? estimatePitch(this.buf, this.actx.sampleRate) : 0;
+    this.send({ type: "samples", motion, rms, pitch });
+  }
+}
+function estimatePitch(x, rate) {
+  const n = 1024, lo = Math.floor(rate / 1000), hi = Math.min(Math.floor(rate / 60), n - 2);
+  let mean = 0; for (let i = 0; i < n; i++) mean += x[i]; mean /= n;
+  let r0 = 0; for (let i = 0; i < n; i++) r0 += (x[i] - mean) ** 2;
+  if (r0 <= 0) return 0;
+  let best = 0, bestK = 0;
+  for (let k = lo; k <= hi; k++) {
+    let r = 0; for (let i = 0; i < n - k; i++) r += (x[i] - mean) * (x[i + k] - mean);
+    if (r > best) { best = r; bestK = k; }
+  }
+  return best / r0 > 0.3 && bestK ? rate / bestK : 0;
+}
+
+/* =========================================================================================
+   Telemetry panel: meters and 5 s scope
+   ========================================================================================= */
+const scope = $("scope"), sctx = scope.getContext("2d");
+function sizeScope() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2), r = scope.getBoundingClientRect();
+  scope.width = Math.round(r.width * dpr); scope.height = Math.round(r.height * dpr);
+}
+function drawScope() {
+  const W = scope.width, H = scope.height, pad = 6 * (W / scope.clientWidth || 1);
+  sctx.fillStyle = "#fff"; sctx.fillRect(0, 0, W, H);
+  sctx.strokeStyle = "#000"; sctx.lineWidth = 1;
+  sctx.globalAlpha = 0.15;
+  for (let i = 1; i < 5; i++) { const x = (W * i) / 5; sctx.beginPath(); sctx.moveTo(x, 0); sctx.lineTo(x, H); sctx.stroke(); }
+  sctx.globalAlpha = 1;
+  const y = (v) => H - pad - v * (H - 2 * pad);
+  sctx.setLineDash([6, 5]); sctx.beginPath(); sctx.moveTo(0, y(0.75)); sctx.lineTo(W, y(0.75)); sctx.stroke();
+  const line = (arr, width, dash) => {
+    if (arr.length < 2) return;
+    sctx.lineWidth = width; sctx.setLineDash(dash); sctx.beginPath();
+    const step = W / (HISTORY - 1), off = HISTORY - arr.length;
+    arr.forEach((v, i) => { const X = (off + i) * step, Y = y(v); i ? sctx.lineTo(X, Y) : sctx.moveTo(X, Y); });
+    sctx.stroke();
+  };
+  const k = W / (scope.clientWidth || W);
+  line(hist.a, 1.5 * k, []);
+  line(hist.b, 1.5 * k, [5 * k, 4 * k]);
+  line(hist.sync, 3.5 * k, []);
+  line(hist.tension, 2.5 * k, [1.5 * k, 3 * k]);
+  sctx.setLineDash([]);
+}
+function leadText(lag, sync) {
+  if (sync < 0.25) return "Uncoupled";
+  if (Math.abs(lag) < 60) return "In phase";
+  return lag > 0 ? `Motion +${Math.round(lag)} ms` : `Sound +${Math.round(-lag)} ms`;
+}
+function updateMeters() {
+  $("bar-sync").style.width = (target.sync * 100).toFixed(1) + "%";
+  $("bar-tension").style.width = (target.tension * 100).toFixed(1) + "%";
+  const ph = $("bar-phase"), dev = (target.phase - 0.5) * 100;
+  ph.style.left = (dev >= 0 ? 50 : 50 + dev) + "%"; ph.style.width = Math.abs(dev) + "%";
+  $("m-sync").textContent = target.sync.toFixed(2);
+  $("m-phase").textContent = target.phase.toFixed(2);
+  $("m-tension").textContent = target.tension.toFixed(2);
+  const lt = server.ready ? leadText(target.lag, target.sync) : "Filling…";
+  $("r-lead").textContent = lt; $("reg-lead").textContent = lt;
+  $("r-pitch").textContent = target.pitch > 0 ? `${Math.round(target.pitch)} Hz` : "—";
+}
+
+/* =========================================================================================
+   Telex receipt log
+   ========================================================================================= */
+const telex = $("telex");
+const slips = new Map();
+const typeQueue = [];
+let typing = false;
+function nearBottom() { return telex.scrollHeight - telex.scrollTop - telex.clientHeight < 60; }
+function scrollIfFollowing(follow) { if (follow) telex.scrollTop = telex.scrollHeight; }
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+
+function startSlip(msg) {
+  const follow = nearBottom();
+  telex.querySelector(".empty")?.remove();
+  const s = msg.snapshot || {};
+  const slip = el("article", "slip");
+  const head = el("div", "head");
+  head.append(el("span", null, `TRIBUNAL ${String(msg.id).padStart(4, "0")}`), el("span", null, s.time || new Date().toLocaleTimeString()));
+  slip.append(head);
+  slip.append(el("div", "trig", `Trigger ▸ ${s.trigger?.detail || "—"}`));
+  slip.append(el("div", "snap",
+    `SYNC ${fmt(s.sync_score)}  PHASE ${fmt(s.phase_lag)}  TENSION ${fmt(s.tension_index)}  LAG ${Math.round(s.lag_ms || 0)} MS\n` +
+    `${(s.lag_reading || "").toUpperCase()} · ${msg.mode === "ollama" ? "OLLAMA " + (msg.model || "") : "MOCK TRIBUNAL"}`));
+  slip.querySelector(".snap").style.whiteSpace = "pre-wrap";
+  telex.append(slip);
+  slips.set(msg.id, slip);
+  while (telex.querySelectorAll(".slip").length > 40) telex.querySelector(".slip").remove();
+  scrollIfFollowing(follow);
+  $("r-debates").textContent = msg.id;
+}
+const fmt = (v) => (typeof v === "number" ? v.toFixed(2) : "—");
+
+function addTurn(msg) {
+  const slip = slips.get(msg.id); if (!slip) return;
+  const turn = el("div", "turn");
+  const who = el("span", "who", `${msg.agent} `);
+  who.append(el("small", null, `[${msg.role}]${msg.via === "mock" ? " ·mock" : ""}`));
+  const txt = el("span", "txt");
+  turn.append(who, document.createTextNode(" ▸ "), txt);
+  slip.append(turn);
+  typeQueue.push({ txt, text: msg.text, turn, verdict: msg.verdict, slip });
+  pumpTyping();
+}
+function endSlip(msg) {
+  typeQueue.push({ end: true, slip: slips.get(msg.id) });
+  pumpTyping();
+}
+function pumpTyping() {
+  if (typing || !typeQueue.length) return;
+  typing = true;
+  const job = typeQueue.shift();
+  if (job.end) {
+    if (job.slip) job.slip.append(el("div", "foot", "· · · · · TEAR HERE · · · · ·"));
+    typing = false; pumpTyping(); return;
+  }
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let i = 0;
+  const step = () => {
+    const follow = nearBottom();
+    i = reduce ? job.text.length : Math.min(job.text.length, i + 2);
+    job.txt.textContent = job.text.slice(0, i);
+    scrollIfFollowing(follow);
+    if (i < job.text.length) return setTimeout(step, 16);
+    job.turn.classList.add("done");
+    if (job.verdict) job.slip.append(el("div", `stamp ${job.verdict}`, job.verdict));
+    scrollIfFollowing(follow);
+    typing = false; pumpTyping();
+  };
+  step();
+}
+
+/* =========================================================================================
+   WebSocket link
+   ========================================================================================= */
+let ws = null, backoff = 500;
+function send(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
+function connect() {
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  const host = location.host || "127.0.0.1:8000";
+  ws = new WebSocket(`${proto}://${host}/ws`);
+  ws.onopen = () => { backoff = 500; lamp("lamp-ws", true, "Link"); };
+  ws.onclose = () => {
+    lamp("lamp-ws", false, "Link lost");
+    note("Lost the link to server.py. Retrying… (is `python server.py` still running?)");
+    setTimeout(connect, backoff); backoff = Math.min(backoff * 2, 8000);
+  };
+  ws.onmessage = (ev) => {
+    let msg; try { msg = JSON.parse(ev.data); } catch { return; }
+    switch (msg.type) {
+      case "telemetry": onTelemetry(msg); break;
+      case "hello": case "status": onStatus(msg); break;
+      case "debate_start": startSlip(msg); break;
+      case "tribunal": addTurn(msg); break;
+      case "debate_end": endSlip(msg); break;
+      case "notice": note(msg.text); if (!msg.ok) syncSourceSelect(); break;
+    }
+  };
+}
+function onTelemetry(m) {
+  lastTelemetry = performance.now();
+  target.sync = clamp01(m.sync_score); target.phase = clamp01(m.phase_lag); target.tension = clamp01(m.tension_index);
+  target.a = clamp01(m.a); target.b = clamp01(m.b); target.lag = m.lag_ms || 0; target.pitch = m.pitch_hz || 0;
+  server.ready = !!m.ready;
+  for (const [k, v] of [["a", target.a], ["b", target.b], ["sync", target.sync], ["tension", target.tension]]) {
+    hist[k].push(v); if (hist[k].length > HISTORY) hist[k].shift();
+  }
+}
+let lastNoteKey = "";
+function onStatus(msg) {
+  const cap = msg.capture || {}, trib = msg.tribunal || {};
+  server.source = cap.source;
+  syncSourceSelect();
+  let srcText = (cap.source || "—").toUpperCase();
+  if (cap.source === "synthetic" && cap.scene) srcText += " · " + cap.scene.replace("_", " ").toUpperCase();
+  if (cap.source === "browser") srcText += cap.receiving ? " · LIVE" : " · WAITING";
+  lamp("lamp-src", cap.source === "local" || (cap.source === "browser" && cap.receiving) || cap.source === "synthetic", srcText);
+  const llm = trib.mode === "ollama" ? `Ollama · ${trib.model}` : "Mock tribunal";
+  lamp("lamp-llm", trib.mode === "ollama", llm + (trib.busy ? " · in session" : ""));
+  $("llm-label").textContent = llm;
+  $("tick").textContent = `tick ${msg.tick_ms ?? "—"} ms`;
+  const key = cap.source + "|" + cap.note + "|" + trib.detail;
+  if (key !== lastNoteKey) {
+    lastNoteKey = key;
+    note(`${cap.note || ""}${trib.mode !== "ollama" && trib.detail ? ". Tribunal: " + trib.detail + "." : ""}`);
+  }
+  if (cap.source === "browser" && running && !browserCap.active) startBrowserCapture();
+  if (cap.source !== "browser" && browserCap.active) browserCap.stop();
+}
+function syncSourceSelect() { if (server.source) $("source").value = server.source; }
+function lamp(id, on, text) { const e = $(id); e.classList.toggle("on", !!on); e.textContent = text; }
+function note(text) { $("note").textContent = text; }
+
+/* =========================================================================================
+   Controls
+   ========================================================================================= */
+const drone = new Drone();
+const browserCap = new BrowserCapture(send);
+async function startBrowserCapture() {
+  try { await browserCap.start(); note("Browser capture live: camera and microphone stay on this machine. Headphones keep the drone out of the mic."); }
+  catch (e) { note(`Camera or microphone was blocked (${e.name}). Allow access in the browser, or switch Capture to Synthetic.`); }
+}
+$("toggle").addEventListener("click", async () => {
+  running = !running;
+  const btn = $("toggle");
+  btn.classList.toggle("live", running); btn.setAttribute("aria-pressed", String(running));
+  btn.textContent = running ? "Stop" : "Start";
+  $("plate-wrap").classList.toggle("dim", !running);
+  if (running) {
+    await drone.start();
+    if (server.source === "browser") await startBrowserCapture();
+  } else {
+    drone.stop();
+    if (browserCap.active) browserCap.stop();
+  }
+});
+$("source").addEventListener("change", (e) => { note("Switching capture…"); send({ type: "set_source", source: e.target.value }); });
+$("volume").addEventListener("input", (e) => drone.setLevel(Number(e.target.value)));
+$("convene").addEventListener("click", () => send({ type: "convene" }));
+
+/* =========================================================================================
+   60 fps render loop
+   ========================================================================================= */
+const plate = new Plate($("plate"));
+$("mode-label").textContent = plate.mode === "webgl" ? "Chladni modes · WebGL" : "Chladni modes · 2D";
+let frames = 0, fpsT = performance.now(), audioT = 0;
+function frame(now) {
+  const t = now / 1000;
+  for (const k of ["sync", "phase", "tension"]) smooth[k] += (target[k] - smooth[k]) * 0.12;
+  if (performance.now() - lastTelemetry > 1500) { target.sync *= 0.98; target.tension *= 0.98; }
+  plate.resize();
+  plate.draw(t, smooth, running);
+  if (running && now - audioT > 33) { drone.update(smooth); audioT = now; }
+  updateMeters();
+  drawScope();
+  $("reg-mode").textContent = `n ${plate.n.toFixed(2)} · m ${plate.m.toFixed(2)}`;
+  frames++;
+  if (now - fpsT > 1000) { $("reg-fps").textContent = `${frames} fps`; frames = 0; fpsT = now; }
+  requestAnimationFrame(frame);
+}
+window.addEventListener("resize", sizeScope);
+sizeScope();
+connect();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
