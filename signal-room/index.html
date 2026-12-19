@@ -63,7 +63,7 @@ details{padding:13px 0;border-bottom:1px solid var(--line);font-size:13px}summar
  <div id="receipts" class="receipts" role="log" aria-label="R.A.I.N. tribunal receipts" tabindex="0"><p id="empty">No receipts yet. Demo inputs switch from a shared rhythm to jitter; the tribunal prints when a threshold is crossed.</p></div>
 </div>
 </div>
-<details><summary>Read the instrument</summary><p><strong>Sync</strong> is the absolute strength of the best correlation, even if negative. <strong>Lag</strong> is measured in milliseconds, over ±500 ms. The server maps that to <code>phase_lag</code> from 0 to 1, with 0.5 neutral. A separate phase angle is shown only when there is a sufficiently clear shared spectral component. <strong>Tension</strong> is the fraction of envelope power above 4 Hz. It is not a reading of mood, stress, or health.</p><p>Move a hand while tapping near the laptop, then change which comes first. Try keeping one input still to see what changes. The mic’s optional pitch estimate is for clear voiced or tonal inputs; it is not a breathing measurement. Thermal receipts are local-model interpretations or labeled deterministic rules, not adjudicated scientific findings.</p></details>
+<details><summary>Read the instrument</summary><p><strong>Sync</strong> is how far the best correlation, positive or negative, rises above what two unrelated signals this slow would reach by chance: 0 is within chance, 1 is an exact match. The readout shows the raw <em>r</em> beside that chance level. <strong>Lag</strong> is measured in milliseconds, over ±500 ms. The server maps that to <code>phase_lag</code> from 0 to 1, with 0.5 neutral. A lag is shown only when the match beats chance, and a separate phase angle only when there is a sufficiently clear shared spectral component. <strong>Tension</strong> is the fraction of envelope power above 4 Hz. It is not a reading of mood, stress, or health.</p><p>Move a hand while tapping near the laptop, then change which comes first. Try keeping one input still to see what changes. The mic’s optional pitch estimate is for clear voiced or tonal inputs; it is not a breathing measurement. Thermal receipts are local-model interpretations or labeled deterministic rules, not adjudicated scientific findings.</p></details>
 <p class="foot slug">Vers3Dynamics · Builds instruments, not oracles.</p>
 </main>
 <video id="camera" muted playsinline hidden></video>
@@ -333,6 +333,7 @@ function paint(now){
       el('tension').textContent=d.progress===1?d.tension_index.toFixed(2):'—';
       el('readout').textContent=(d.progress<1?'Collecting: '+Math.floor(d.progress*100)+'%':d.quality+
       (d.correlation===null?'':' · r '+d.correlation.toFixed(2))+
+      (d.chance_r==null?'':' · chance '+d.chance_r.toFixed(2))+
       (d.phase_deg===null?'':' · phase '+d.phase_deg+'° @ '+d.phase_hz+' Hz'))+
       (d.pitch_hz?' · mic pitch ≈ '+d.pitch_hz+' Hz':'');
     }

@@ -48,12 +48,16 @@ class EngineTests(unittest.TestCase):
 
     def test_trigger_rules(self):
         g=server.Trigger()
-        m=dict(quality="observable lag", progress=1, tension_index=.2,sync_score=.2)
-        self.assertIsNone(g.check(m,0))
-        self.assertIn("sync shifted",g.check(dict(m,sync_score=.61),2.9))
-        self.assertIsNone(g.check(dict(m,tension_index=.8),3))
-        g.check(m,7)
-        self.assertIn("tension crossed",g.check(dict(m,tension_index=.8),8))
+        m=dict(quality="observable lag", progress=1, tension_index=.2,sync_score=.1)
+        fired=[]
+        for k in range(121):  # 2 s near zero, then 2 s of clear evidence
+            t=k/30
+            fired.append(g.check(dict(m,sync_score=.1 if t<2 else .9),t))
+        reasons=[r for r in fired if r]
+        self.assertEqual(len(reasons),1)
+        self.assertIn("sync shifted: rose",reasons[0])
+        self.assertIsNone(g.check(dict(m,tension_index=.8,sync_score=.9),4.1))  # cooldown
+        self.assertIn("tension crossed",g.check(dict(m,tension_index=.8,sync_score=.9),9.1))
 
     def test_ollama_contract_and_verdict_guard(self):
         class Client:
