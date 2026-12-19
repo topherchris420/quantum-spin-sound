@@ -13,7 +13,9 @@ Sources (pass one spec string, for example with SIGNAL_WIFI):
                                             ESP32-CSI-Tool, printing CSI_DATA lines
   esp32-udp:5566[,from=192.168.1.40]        the same CSI_DATA lines sent over UDP
   nexmon-udp:5500[,from=...][,chip=43455c0] Nexmon CSI frames (Raspberry Pi 3B+/4)
-  rssi:wlan0                                Linux signal level only (low fidelity)
+  rssi[:auto|wlan0|<adapter name>]          signal strength only (low fidelity), on
+                                            Linux (/proc/net/wireless) or Windows
+                                            (Native Wifi API, any adapter)
   replay:capture.csv[,loop=1]               a recording made with --record, or any
                                             "t,amp1,amp2,..." CSV (e.g. Intel 5300
                                             logs exported with csiread)
@@ -141,12 +143,15 @@ def parse_nexmon(payload: bytes, chip: str = "43455c0") -> Optional[tuple[np.nda
 
 
 def parse_proc_wireless(text: str, iface: str) -> Optional[float]:
-    """Signal level (dBm) for iface from the contents of /proc/net/wireless."""
+    """Signal level (dBm) for iface ("auto" = the first listed) from the
+    contents of /proc/net/wireless."""
     for row in text.splitlines():
         if ":" not in row:
             continue
         name, rest = row.split(":", 1)
-        if name.strip() != iface:
+        if iface != "auto" and name.strip() != iface:
+            continue
+        if iface == "auto" and not rest.split()[:1]:
             continue
         parts = rest.split()
         if len(parts) < 3:
@@ -358,10 +363,117 @@ def esp32_datagram(payload: bytes) -> list:
     return [parse_esp32_line(line) for line in payload.decode("ascii", "ignore").splitlines()]
 
 
+WLAN_INTF_OPCODE_RSSI = 0x10000102
+WLAN_CONNECTED = 1
+
+
+class WindowsWlan:
+    """Minimal Native Wifi API (wlanapi.dll) wrapper: list adapters, read RSSI.
+
+    Works with any Windows Wi-Fi adapter, but gives only the signal strength
+    the driver reports (a whole dBm, refreshed as often as the driver likes),
+    never channel state information.
+    """
+
+    def __init__(self):
+        import ctypes
+        from ctypes import wintypes
+        self.ctypes, self.wintypes = ctypes, wintypes
+
+        class GUID(ctypes.Structure):
+            _fields_ = [("Data1", wintypes.DWORD), ("Data2", wintypes.WORD),
+                        ("Data3", wintypes.WORD), ("Data4", ctypes.c_ubyte * 8)]
+
+        class INFO(ctypes.Structure):
+            _fields_ = [("guid", GUID), ("desc", ctypes.c_wchar * 256), ("state", wintypes.DWORD)]
+
+        self.GUID, self.INFO = GUID, INFO
+        self.api = ctypes.WinDLL("wlanapi.dll")
+        self.handle = wintypes.HANDLE()
+        version = wintypes.DWORD()
+        code = self.api.WlanOpenHandle(2, None, ctypes.byref(version), ctypes.byref(self.handle))
+        if code:
+            raise RuntimeError(f"Windows Wi-Fi service unavailable (WlanOpenHandle error {code})")
+
+    def interfaces(self) -> list:
+        """[(guid, description, connected)] for every Wi-Fi adapter."""
+        ctypes, wintypes = self.ctypes, self.wintypes
+        pointer = ctypes.c_void_p()
+        code = self.api.WlanEnumInterfaces(self.handle, None, ctypes.byref(pointer))
+        if code:
+            raise RuntimeError(f"could not list Wi-Fi adapters (error {code})")
+        try:
+            count = wintypes.DWORD.from_address(pointer.value).value
+            first = pointer.value + 8          # after dwNumberOfItems and dwIndex
+            out = []
+            for i in range(count):
+                info = self.INFO.from_address(first + i * ctypes.sizeof(self.INFO))
+                out.append((self.GUID.from_buffer_copy(bytes(info.guid)), info.desc,
+                            info.state == WLAN_CONNECTED))
+            return out
+        finally:
+            self.api.WlanFreeMemory(pointer)
+
+    def rssi(self, guid) -> Optional[float]:
+        ctypes, wintypes = self.ctypes, self.wintypes
+        size, data, kind = wintypes.DWORD(), ctypes.c_void_p(), wintypes.DWORD()
+        code = self.api.WlanQueryInterface(self.handle, ctypes.byref(guid), WLAN_INTF_OPCODE_RSSI, None,
+                                           ctypes.byref(size), ctypes.byref(data), ctypes.byref(kind))
+        if code or not data.value:
+            return None
+        try:
+            return float(ctypes.c_long.from_address(data.value).value)
+        finally:
+            self.api.WlanFreeMemory(data)
+
+    def close(self) -> None:
+        self.api.WlanCloseHandle(self.handle, None)
+
+
+def pick_adapter(adapters: list, target: str):
+    """Choose an adapter from WindowsWlan.interfaces(): "auto" is the first
+    connected one, a number is its position, other text matches the name."""
+    if not adapters:
+        raise RuntimeError("no Wi-Fi adapter found")
+    if target == "auto":
+        chosen = [a for a in adapters if a[2]][:1]
+    elif target.isdigit():
+        chosen = adapters[int(target):int(target) + 1]
+    else:
+        chosen = [a for a in adapters if target.lower() in a[1].lower()][:1]
+    if not chosen:
+        names = "; ".join(f"{i}: {a[1]}{' (connected)' if a[2] else ''}" for i, a in enumerate(adapters))
+        raise RuntimeError(f"no connected Wi-Fi adapter matches '{target}'. Adapters: {names}")
+    return chosen[0]
+
+
+def read_rssi_windows(target: str, stop: threading.Event, hz: float = 20.0,
+                      wlan=None) -> Iterator[Frame]:
+    wlan = wlan or WindowsWlan()
+    try:
+        guid, _, _ = pick_adapter(wlan.interfaces(), target)
+        misses = 0
+        while not stop.is_set():
+            level = wlan.rssi(guid)
+            if level is not None and -120 <= level < 0:
+                misses = 0
+                yield time.monotonic(), np.array([10 ** (level / 20)]), level
+            else:
+                misses += 1
+                if misses >= 3 * hz:
+                    raise RuntimeError("the Wi-Fi adapter stopped reporting signal strength; is it still connected?")
+            stop.wait(1 / hz)
+    finally:
+        wlan.close()
+
+
 def read_rssi(iface: str, stop: threading.Event, hz: float = 20.0,
               path: str = "/proc/net/wireless") -> Iterator[Frame]:
+    if os.name == "nt":
+        yield from read_rssi_windows(iface or "auto", stop, hz)
+        return
     if not os.path.exists(path):
-        raise RuntimeError("rssi needs Linux (/proc/net/wireless); use an ESP32 or Nexmon source elsewhere")
+        raise RuntimeError("rssi works on Linux and Windows; on this system use an ESP32 or Nexmon source")
     last = None
     while not stop.is_set():
         with open(path, encoding="ascii", errors="ignore") as fh:
@@ -499,7 +611,9 @@ def parse_spec(text: Optional[str]) -> Spec:
             raise ValueError(f"unexpected '{part}' in Wi-Fi source")
     if kind in ("synthetic", "off") and target:
         raise ValueError(f"{kind} takes no target (synthetic takes options, like synthetic,seed=3)")
-    if kind in ("esp32-serial", "rssi", "replay") and not target:
+    if kind == "rssi" and not target:
+        target = "auto"
+    if kind in ("esp32-serial", "replay") and not target:
         raise ValueError(f"{kind} needs a target, like {kind}:{'/dev/ttyUSB0' if kind == 'esp32-serial' else 'wlan0' if kind == 'rssi' else 'capture.csv'}")
     if kind in ("esp32-udp", "nexmon-udp"):
         if not target.isdigit() or not 0 < int(target) < 65536:

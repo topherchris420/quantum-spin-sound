@@ -85,6 +85,7 @@ class ParsingTests(unittest.TestCase):
         self.assertEqual(w.parse_proc_wireless(text, "wlp2s0"), -56)
         self.assertEqual(w.parse_proc_wireless(text, "wlan1"), -56)   # 200 as an unsigned byte
         self.assertIsNone(w.parse_proc_wireless(text, "eth0"))
+        self.assertEqual(w.parse_proc_wireless(text, "auto"), -56)
 
     def test_specs(self):
         self.assertEqual(w.parse_spec(None).kind, "off")
@@ -94,8 +95,9 @@ class ParsingTests(unittest.TestCase):
         self.assertEqual((s.target, s.options["from"]), ("5566", "192.168.1.40"))
         self.assertEqual(w.parse_spec(r"replay:C:\captures\kitchen.csv,loop=1").target, r"C:\captures\kitchen.csv")
         self.assertEqual(w.parse_spec("synthetic,seed=3").options["seed"], "3")
+        self.assertEqual(w.parse_spec("rssi").target, "auto")
         for bad in ("camera", "esp32-serial", "esp32-udp:abc", "esp32-udp:70000", "nexmon-udp:5500,chip=4358",
-                    "esp32-udp:5566,from=nowhere", "rssi", "esp32-serial:/dev/ttyUSB0,baud=fast"):
+                    "esp32-udp:5566,from=nowhere", "esp32-serial:/dev/ttyUSB0,baud=fast"):
             with self.subTest(spec=bad), self.assertRaises((ValueError, OSError)):
                 w.parse_spec(bad)
 
@@ -246,6 +248,34 @@ class SensorTests(unittest.TestCase):
             self.assertAlmostEqual(first[1][0], 10 ** (-61 / 20))
             with self.assertRaises(RuntimeError):
                 next(w.read_rssi("eth9", threading.Event(), path=path))
+
+    def test_windows_adapter_choice_and_reader(self):
+        class FakeWlan:
+            closed = False
+            def __init__(self, levels): self.levels = iter(levels)
+            def interfaces(self):
+                desc = "Qualcomm FastConnect 6900 Wi-Fi 6E Dual Band Simultaneous (DBS) WiFiCx Network Adapter"
+                return [("guid-a", desc, False), ("guid-b", desc, True)]
+            def rssi(self, guid):
+                assert guid == "guid-b"
+                return next(self.levels, None)
+            def close(self): FakeWlan.closed = True
+        adapters = FakeWlan([]).interfaces()
+        self.assertEqual(w.pick_adapter(adapters, "auto")[0], "guid-b")
+        self.assertEqual(w.pick_adapter(adapters, "0")[0], "guid-a")
+        self.assertEqual(w.pick_adapter(adapters, "fastconnect")[0], "guid-a")
+        with self.assertRaises(RuntimeError):
+            w.pick_adapter(adapters, "intel")
+        with self.assertRaises(RuntimeError):
+            w.pick_adapter([], "auto")
+        stop = threading.Event()
+        frames = []
+        with self.assertRaisesRegex(RuntimeError, "stopped reporting"):
+            # After the last reading the adapter goes quiet, which is reported.
+            for frame in w.read_rssi_windows("auto", stop, hz=1000, wlan=FakeWlan([-48, -49, None, -51])):
+                frames.append(frame)
+        self.assertEqual([f[2] for f in frames], [-48, -49, -51])
+        self.assertTrue(FakeWlan.closed)
 
     def test_bad_source_reports_error(self):
         sensor = w.WifiSensor("replay:/nonexistent/capture.csv").start()

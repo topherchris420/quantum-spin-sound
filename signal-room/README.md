@@ -73,7 +73,7 @@ Signal Room can take Stream A from Wi-Fi instead of the webcam. When someone mov
 
 ### What hardware it needs
 
-An ordinary laptop **cannot** capture CSI: the standard Wi-Fi drivers on Windows, macOS and most Linux machines don't expose it. You need one of these:
+An ordinary laptop **cannot** capture CSI: the standard Wi-Fi drivers on Windows, macOS and most Linux machines don't expose it. That includes current Wi-Fi 6E cards such as the Qualcomm FastConnect 6900 and Intel AX210 on Windows. A laptop can still give signal strength (the signal-strength row below). For real channel data you need one of these:
 
 | Source | Hardware | `SIGNAL_WIFI` value | Notes |
 |---|---|---|---|
@@ -81,7 +81,7 @@ An ordinary laptop **cannot** capture CSI: the standard Wi-Fi drivers on Windows
 | ESP32 over the network | The same firmware, set to send its `CSI_DATA` lines by UDP | `esp32-udp:5566,from=192.168.1.40` | Listens on all interfaces; `from=` ignores every other sender. |
 | Raspberry Pi 3B+ / 4 | [Nexmon CSI](https://github.com/seemoo-lab/nexmon_csi) on the Pi's bcm43455c0 | `nexmon-udp:5500` | Run Signal Room on the Pi, or forward port 5500 to your laptop and add `from=`. Other Nexmon chips use a format this version doesn't decode. |
 | Intel 5300 | The Linux 802.11n CSI Tool | `replay:capture.csv` | Record with the tool, export amplitudes as `t,amp1,amp2,…` (for example with the csiread Python package), then replay. Live capture isn't supported. |
-| Linux laptop, signal strength only | Any connected Wi-Fi card | `rssi:wlan0` | Low fidelity: one number in 1 dB steps, updated only as fast as the driver refreshes it. Expect it to notice someone walking between you and the router, and little else. Not available on macOS or Windows. |
+| Windows or Linux laptop, signal strength only | The laptop's own Wi-Fi adapter, connected to your router | `rssi` (first connected adapter), or `rssi:wlan0` on Linux, `rssi:FastConnect` or `rssi:1` on Windows | Low fidelity: one number in 1 dB steps, refreshed only as often as the driver updates it. Expect it to notice someone walking between the laptop and the router, and little else. Windows uses the built-in Native Wifi API, so nothing extra to install. Not available on macOS. |
 | No hardware | | `synthetic` | A simulated room where someone walks for 7 s out of every 20. |
 
 **Placement.** CSI sees movement best near the line between transmitter and receiver. A practical setup is an ESP32 across the room from your router, with something on the network sending it steady traffic (esp-csi's router example pings the router itself). Aim for at least 50 packets per second; the status line shows the rate.
@@ -95,8 +95,12 @@ python3.12 launch.py
 ```
 
 ```powershell
-# Windows PowerShell
+# Windows PowerShell, with an ESP32 on COM4
 $env:SIGNAL_WIFI = "esp32-serial:COM4"
+py -3.12 launch.py
+
+# Windows PowerShell, no extra hardware: the laptop's own signal strength
+$env:SIGNAL_WIFI = "rssi"
 py -3.12 launch.py
 ```
 
@@ -142,3 +146,9 @@ On Windows, either activate the environment or replace `python` in those two com
 - Loopback smoke test: 33.3 ms median telemetry interval with the rules fallback and again with a deliberately delayed Ollama-compatible endpoint. Each run received four ordered receipts; a foreign origin was rejected.
 - Chromium: recovered the demo's +233 ms lead, rendered both canvases, enabled WebAudio, and verified Hold/Resume. At 360 px there was no horizontal overflow. A synthetic webcam and a 440 Hz mic file exercised capture; the pitch read 440 Hz, and Stop ended both tracks and closed the audio context.
 - A physical camera/mic, human listening on speakers/headphones, and a downloaded Ollama model were not tested. The delayed test endpoint only verifies the app's request/response and scheduling contract.
+
+### Validation of the Wi-Fi layer
+
+- 26 unit tests pass (Python 3.13): ESP32 and Nexmon parsing, Linux and Windows signal strength (Windows through a stand-in for the Native Wifi API), a UDP round trip, record and replay, the server's Wi-Fi mode, and walking against still in simulated rooms. Across 20 simulated rooms there were no wrong motion or still calls outside the 3 s after each change.
+- With `SIGNAL_WIFI=synthetic`, a Wi-Fi + mic WebSocket session got live Wi-Fi status at 100 packets per second, filled the five-second window, and flagged the simulated walk. The smoke test still passes.
+- Not tested: any real radio (ESP32, Nexmon, Intel 5300, or a laptop adapter on Windows or Linux) and the new button in a browser. Thresholds come from simulation and may need tuning on real hardware.
