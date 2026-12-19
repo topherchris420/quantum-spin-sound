@@ -68,7 +68,9 @@ MAX_LAG_S = 1.0                               # lead-lag search range, +/- secon
 TENSION_WINDOW = 2 * SAMPLE_HZ                # last 2 s for jitter
 MIN_FILL = 2 * SAMPLE_HZ                      # analyse once 2 s of data exist
 TENSION_THRESHOLD = 0.75
+TENSION_REARM = 0.60                          # tension must stay below this for 2 s before it can fire again
 SYNC_SHIFT = 0.40
+SYNC_REARM = 0.32                             # a sync swing must settle below this before it can fire again
 SYNC_SHIFT_WINDOW_S = 3.0
 DEBATE_COOLDOWN_S = 8.0
 
@@ -394,6 +396,50 @@ def lagged_pearson(a: np.ndarray, b: np.ndarray, max_lag: int) -> tuple[np.ndarr
     return lags, corr
 
 
+def autocorrelation(x: np.ndarray, max_lag: int) -> np.ndarray:
+    """Sample autocorrelation at lags 1..max_lag of an already detrended series."""
+    x = x - x.mean()
+    d = float(np.dot(x, x))
+    if d < 1e-18:
+        return np.zeros(max_lag)
+    return np.array([float(np.dot(x[:-k], x[k:])) / d for k in range(1, max_lag + 1)])
+
+
+# Chance level for the peak |r| between two UNRELATED streams in one 5 s window.
+#
+# Persistent signals (slow breathing, swaying, drifting levels) have few independent samples in
+# five seconds, so two unrelated ones routinely correlate at 0.4-0.8 somewhere in the +/-1 s lag
+# search. The chance level therefore depends on how persistent the two streams are, which we
+# summarise with Bartlett's variance inflation 1 + 2*sum(w_k * rho_a(k) * rho_b(k)) (a tapered
+# sum over lags 1..40 of the two sample autocorrelations).
+#
+# CHANCE_TABLE maps log(inflation) to the 95th percentile of the peak |r| over +/-30 lags, measured
+# on 12,000 simulated unrelated pairs of 150 samples (white noise, AR(1) with phi 0-0.985, slow
+# rhythms and mixtures; regenerate with bench/calibrate_null.py). Windows shorter than 150 samples
+# scale it by sqrt(150 / n).
+CHANCE_ACF_LAGS = 40
+# The bar sits at 0.85 x the 95th percentile: at the full 95th, a shared breathing rhythm (0.25 Hz,
+# under two cycles per window) averaged only 0.16 sync, too dull to drive the plate; at 0.85 it
+# averages 0.40 while unrelated streams still read 0.3 or more in at most a few percent of windows
+# (see bench/RESULTS.md).
+CHANCE_SCALE = 0.85
+CHANCE_TABLE_LOG_INFLATION = np.array([-0.479, -0.244, -0.112, -0.038, 0.008, 0.057, 0.159, 0.331, 0.634, 1.058, 1.391, 1.625, 1.865, 2.184])
+CHANCE_TABLE_R95 = np.array([0.208, 0.238, 0.256, 0.270, 0.282, 0.289, 0.291, 0.315, 0.359, 0.430, 0.492, 0.540, 0.616, 0.763])
+
+
+def variance_inflation(a: np.ndarray, b: np.ndarray, max_lag: int = CHANCE_ACF_LAGS) -> float:
+    k = max(1, min(max_lag, a.size // 3))
+    ra, rb = autocorrelation(a, k), autocorrelation(b, k)
+    taper = 1.0 - np.arange(1, k + 1) / (k + 1)
+    return float(max(0.25, 1.0 + 2.0 * np.sum(taper * ra * rb)))
+
+
+def chance_level(a: np.ndarray, b: np.ndarray) -> float:
+    """95th percentile of peak |r| expected from unrelated streams like these (a, b detrended)."""
+    r95 = float(np.interp(math.log(variance_inflation(a, b)), CHANCE_TABLE_LOG_INFLATION, CHANCE_TABLE_R95))
+    return float(min(0.95, CHANCE_SCALE * r95 * math.sqrt(BUFFER_LEN / max(a.size, 8))))
+
+
 def dominant_frequency(x: np.ndarray, hz: float = SAMPLE_HZ) -> float:
     """Strongest frequency (Hz) between 0.1 Hz and Nyquist, by Welch's method."""
     if x.size < 32 or np.std(x) < 1e-9:
@@ -410,17 +456,23 @@ def analyze(a: np.ndarray, b: np.ndarray, hz: float = SAMPLE_HZ, max_lag_s: floa
     """Lead-lag analysis of Stream_A (motion) against Stream_B (sound).
 
     Returns normalized metrics in 0..1:
-      sync_score     peak |cross-correlation| within +/- max_lag_s, gated by both streams' activity
-      phase_lag      0.5 in phase, toward 1.0 motion leads sound, toward 0.0 sound leads motion
-      tension_index  high-frequency jitter of the combined signal over the last `tension_window`
-    plus raw lag_ms (positive = motion leads), correlation, and per-stream diagnostics.
+      sync_score     how far the peak |cross-correlation| within +/- max_lag_s rises above chance:
+                     (|r| - chance) / (1 - chance), times both streams' activity gate, where chance
+                     is 0.85 x the level two unrelated streams with the same persistence reach 95%
+                     of the time. Unrelated streams mostly read 0; a perfect match reads 1.
+      phase_lag      0.5 in phase, toward 1.0 motion leads sound, toward 0.0 sound leads motion;
+                     pulled toward 0.5 when sync is weak, since a lag between unrelated streams
+                     means nothing
+      tension_index  high-frequency jitter of the two streams over the last `tension_window`
+    plus raw lag_ms (positive = motion leads), the signed peak correlation, the chance level, the
+    uncalibrated |r| x gate (sync_raw), and per-stream diagnostics.
     """
     a = np.asarray(a, dtype=np.float64)
     b = np.asarray(b, dtype=np.float64)
     n = min(a.size, b.size)
     out = {"sync_score": 0.0, "phase_lag": 0.5, "tension_index": 0.0, "lag_ms": 0.0,
-           "correlation": 0.0, "activity_a": 0.0, "activity_b": 0.0, "hf_a": 0.0, "hf_b": 0.0,
-           "dominant_hz": 0.0}
+           "correlation": 0.0, "chance_r": 0.0, "sync_raw": 0.0, "activity_a": 0.0, "activity_b": 0.0,
+           "hf_a": 0.0, "hf_b": 0.0, "dominant_hz": 0.0}
     if n < 8:
         return out
     a, b = a[-n:], b[-n:]
@@ -428,7 +480,10 @@ def analyze(a: np.ndarray, b: np.ndarray, hz: float = SAMPLE_HZ, max_lag_s: floa
     out["activity_a"], out["activity_b"] = act_a, act_b
 
     max_lag = max(1, min(int(round(max_lag_s * hz)), n // 3))
-    lags, corr = lagged_pearson(a, b, max_lag)
+    # Remove each window's linear drift first: a slowly drifting level (auto-exposure, the
+    # normaliser settling) in both streams otherwise reads as shared motion.
+    da, db = sps.detrend(a), sps.detrend(b)
+    lags, corr = lagged_pearson(da, db, max_lag)
     if corr.size and np.any(corr != 0):
         k = int(np.argmax(np.abs(corr)))
         peak = float(corr[k])
@@ -439,9 +494,12 @@ def analyze(a: np.ndarray, b: np.ndarray, hz: float = SAMPLE_HZ, max_lag_s: floa
             shift = float(np.clip(0.5 * (y0 - y2) / denom, -0.5, 0.5)) if denom != 0 else 0.0
         lag_s = (lags[k] + shift) / hz              # >0: B follows A, so motion leads sound
         gate = min(act_a, act_b)
-        sync = float(np.clip(abs(peak), 0.0, 1.0)) * gate
+        chance = chance_level(da, db)
+        evidence = float(np.clip((abs(peak) - chance) / (1.0 - chance), 0.0, 1.0))
+        sync = evidence * gate
         raw_phase = float(np.clip(0.5 + lag_s / (2 * max_lag / hz), 0.0, 1.0))
-        out.update(sync_score=sync, correlation=peak, lag_ms=lag_s * 1000.0,
+        out.update(sync_score=sync, correlation=peak, lag_ms=lag_s * 1000.0, chance_r=chance,
+                   sync_raw=float(np.clip(abs(peak), 0.0, 1.0)) * gate,
                    phase_lag=0.5 + (raw_phase - 0.5) * min(1.0, 2.0 * sync))
 
     w = min(tension_window, n)
@@ -475,56 +533,107 @@ class LeadLagEngine:
 
     @property
     def ready(self) -> bool:
+        """Enough data to draw (2 s)."""
         return self.stream_a.count >= MIN_FILL
+
+    @property
+    def full(self) -> bool:
+        """The whole 5 s window is filled; only then are sync shifts trusted for debates."""
+        return self.stream_a.count >= self.stream_a.size
 
     def step(self, motion: float, audio: float) -> dict:
         self.stream_a.push(motion)
         self.stream_b.push(audio)
         if not self.ready:
-            return {**self.last, **self.state, "ready": False}
+            return {**self.last, **self.state, "ready": False, "full": False}
         raw = analyze(self.stream_a.array(), self.stream_b.array(), self.hz)
         for key, alpha in self.SMOOTH.items():
             self.state[key] += alpha * (raw[key] - self.state[key])
         self.last = raw
-        return {**raw, **self.state, "ready": True}
+        return {**raw, **self.state, "ready": True, "full": self.full}
 
 
 @dataclass
 class TriggerDetector:
-    """Fires when tension crosses the threshold upward, or sync moves > shift within the window."""
+    """Decides when the tribunal convenes.
+
+    Tension: fires when tension_index reaches 0.75, then stays quiet until tension has stayed
+    below 0.60 for 2 s, so a value hovering at the threshold does not call a debate every
+    cooldown. A
+    crossing that lands inside the 8 s cooldown is kept and fires when the cooldown ends, if
+    tension is still high. Tension can fire once 2 s of data exist.
+
+    Sync: fires when sync_score moves more than 0.40 within 3 s, measured on 1 s averages, and the
+    move runs between "no evidence" (0.20 or below) and "clear evidence" (0.60 or above). Coupling
+    between very slow signals is estimated with wide error in a 5 s window, so without this anchor
+    the estimate wandering between 0.4 and 0.9 called debates about nothing. After firing it waits
+    until the 3 s range settles below 0.32. Sync shifts count only once the full 5 s window is
+    filled, because shorter windows give noisier correlations.
+    """
 
     tension_threshold: float = TENSION_THRESHOLD
+    tension_rearm: float = TENSION_REARM
     sync_shift: float = SYNC_SHIFT
+    sync_rearm: float = SYNC_REARM
     window_s: float = SYNC_SHIFT_WINDOW_S
+    average_s: float = 1.0
+    sync_low: float = 0.2
     cooldown_s: float = DEBATE_COOLDOWN_S
     history: deque = field(default_factory=deque)
-    prev_tension: float = 0.0
     last_fire: float = -1e9
+    tension_armed: bool = True
+    sync_armed: bool = True
+    calm_since: Optional[float] = None
+    rearm_calm_s: float = 2.0
 
-    def update(self, t: float, sync: float, tension: float) -> Optional[dict]:
-        self.history.append((t, sync))
-        while self.history and t - self.history[0][0] > self.window_s:
-            self.history.popleft()
-        crossed = self.prev_tension < self.tension_threshold <= tension
-        self.prev_tension = tension
-        reason = None
-        if crossed:
-            reason = {"kind": "tension", "detail": f"tension_index {tension:.2f} crossed {self.tension_threshold:.2f}"}
+    def _averaged(self) -> list[float]:
+        """1 s trailing means of sync over the 3 s window (one per tick once 0.5 s exists)."""
+        times = [t for t, _ in self.history]
+        vals = np.array([v for _, v in self.history])
+        out = []
+        start = 0
+        for i, t in enumerate(times):
+            while times[start] < t - self.average_s:
+                start += 1
+            if t - times[0] >= self.average_s:
+                out.append(float(vals[start:i + 1].mean()))
+        return out
+
+    def update(self, t: float, sync: float, tension: float, full: bool = True) -> Optional[dict]:
+        if full:
+            self.history.append((t, sync))
+            while self.history and t - self.history[0][0] > self.window_s:
+                self.history.popleft()
+        else:                                      # tension needs only 2 s; sync waits for 5 s
+            self.history.clear()
+        values = self._averaged() if self.history else []
+        hi, lo = (max(values), min(values)) if values else (0.0, 0.0)
+        if tension < self.tension_rearm:            # re-arm after 2 s of continuous calm
+            self.calm_since = t if self.calm_since is None else self.calm_since
+            if t - self.calm_since >= self.rearm_calm_s:
+                self.tension_armed = True
         else:
-            values = [s for _, s in self.history]
-            hi, lo = max(values), min(values)
-            if hi - lo > self.sync_shift:
-                i_hi = max(range(len(values)), key=values.__getitem__)
-                i_lo = min(range(len(values)), key=values.__getitem__)
-                direction = "rose" if i_hi > i_lo else "fell"
-                reason = {"kind": "sync_shift", "direction": direction,
-                          "detail": f"sync_score {direction} {hi - lo:.2f} within {self.window_s:.0f} s "
-                                    f"({values[min(i_hi, i_lo)]:.2f} to {values[max(i_hi, i_lo)]:.2f})"}
-        if reason is None or t - self.last_fire < self.cooldown_s:
+            self.calm_since = None
+        if hi - lo < self.sync_rearm:
+            self.sync_armed = True
+        if t - self.last_fire < self.cooldown_s:
+            return None
+        reason = None
+        if self.tension_armed and tension >= self.tension_threshold:
+            reason = {"kind": "tension", "detail": f"tension_index {tension:.2f} crossed {self.tension_threshold:.2f}"}
+            self.tension_armed = False
+        elif self.sync_armed and hi - lo > self.sync_shift and lo <= self.sync_low \
+                and hi >= self.sync_low + self.sync_shift:
+            i_hi = max(range(len(values)), key=values.__getitem__)
+            i_lo = min(range(len(values)), key=values.__getitem__)
+            direction = "rose" if i_hi > i_lo else "fell"
+            reason = {"kind": "sync_shift", "direction": direction,
+                      "detail": f"sync_score {direction} {hi - lo:.2f} within {self.window_s:.0f} s "
+                                f"({values[min(i_hi, i_lo)]:.2f} to {values[max(i_hi, i_lo)]:.2f})"}
+            self.sync_armed = False
+        if reason is None:
             return None
         self.last_fire = t
-        self.history.clear()
-        self.history.append((t, sync))
         return reason
 
 
@@ -564,6 +673,7 @@ def build_snapshot(metrics: dict, trigger: dict, sync_history: list[float], sour
         "tension_index": round(metrics.get("tension_index", 0.0), 3),
         "lag_ms": round(metrics.get("lag_ms", 0.0), 1),
         "correlation": round(metrics.get("correlation", 0.0), 3),
+        "chance_r": round(metrics.get("chance_r", 0.0), 3),
         "activity_motion": round(metrics.get("activity_a", 0.0), 3),
         "activity_sound": round(metrics.get("activity_b", 0.0), 3),
         "jitter_motion": round(metrics.get("hf_a", 0.0), 3),
@@ -585,7 +695,9 @@ def format_prompt(agent: dict, snap: dict, transcript: list[dict]) -> str:
         "energy (Stream_B), sampled at 30 Hz over a 5 s window.",
         "Telemetry snapshot (all scores 0..1):",
         f"- trigger: {snap['trigger'].get('detail')}",
-        f"- sync_score: {snap['sync_score']} (3 s ago: {snap['sync_3s_ago']}); peak correlation {snap['correlation']}",
+        f"- sync_score: {snap['sync_score']} (3 s ago: {snap['sync_3s_ago']}); peak correlation {snap['correlation']} "
+        f"against a chance level of {snap.get('chance_r', 0.0)} for unrelated streams this persistent "
+        f"(sync_score is how far the correlation clears chance)",
         f"- phase_lag: {snap['phase_lag']} ({snap['lag_reading']}; 0.5 = in phase, >0.5 motion leads, <0.5 sound leads)",
         f"- tension_index: {snap['tension_index']} (high-frequency jitter; debate threshold 0.75)",
         f"- activity above noise floor: motion {snap['activity_motion']}, sound {snap['activity_sound']}",
@@ -937,7 +1049,7 @@ class Instrument:
         self.metrics = m
         self.sync_history.append(m["sync_score"])
         if m.get("ready"):
-            reason = self.trigger.update(now, m["sync_score"], m["tension_index"])
+            reason = self.trigger.update(now, m["sync_score"], m["tension_index"], full=bool(m.get("full")))
             if reason:
                 snap = build_snapshot(m, reason, list(self.sync_history), self.source.describe())
                 if not self.tribunal.submit(snap):

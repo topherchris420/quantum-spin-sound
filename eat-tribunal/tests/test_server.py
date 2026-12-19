@@ -145,9 +145,10 @@ def test_trigger_fires_on_tension_crossing_then_respects_cooldown():
     r = det.update(0.033, 0.5, 0.8)
     assert r and r["kind"] == "tension"
     assert det.update(1.0, 0.5, 0.5) is None
-    assert det.update(1.1, 0.5, 0.9) is None          # inside the 8 s cooldown
-    assert det.update(20.0, 0.5, 0.5) is None
-    assert det.update(20.1, 0.5, 0.9)["kind"] == "tension"
+    assert det.update(1.1, 0.5, 0.9) is None          # inside the 8 s cooldown, and not re-armed
+    for i in range(75):                               # 2.5 s of calm below 0.60 re-arms it
+        assert det.update(20.0 + i / 30, 0.5, 0.5) is None
+    assert det.update(22.6, 0.5, 0.9)["kind"] == "tension"
 
 
 def test_trigger_fires_on_sync_shift_within_three_seconds_only():
@@ -157,8 +158,8 @@ def test_trigger_fires_on_sync_shift_within_three_seconds_only():
     det2 = s.TriggerDetector()
     det2.update(0.0, 0.9, 0.1)
     r = None
-    for i in range(1, 30):
-        r = r or det2.update(i * 0.05, 0.9 - i * 0.03, 0.1)
+    for i in range(1, 60):                            # falls from 0.9 to near 0 in 1.5 s, then stays
+        r = r or det2.update(i * 0.05, max(0.0, 0.9 - i * 0.03), 0.1)
     assert r and r["kind"] == "sync_shift" and r["direction"] == "fell"
 
 
@@ -361,3 +362,92 @@ def test_websocket_rejects_foreign_origins():
         with pytest.raises(Exception):
             with client.websocket_connect("/ws", headers={"origin": "https://evil.example"}) as ws:
                 ws.receive_text()
+
+
+# ---- calibration (December 19 follow-up) ---------------------------------------------------------
+def _ar1(phi, n, rng, burn=300):
+    e = rng.normal(size=n + burn)
+    x = np.empty(n + burn)
+    x[0] = e[0]
+    for i in range(1, n + burn):
+        x[i] = phi * x[i - 1] + e[i]
+    return x[burn:]
+
+
+def _scaled(x):
+    return 0.5 + 0.1 * (x - x.mean()) / x.std()
+
+
+@pytest.mark.parametrize("phi", [0.0, 0.5, 0.9, 0.97])
+def test_unrelated_persistent_streams_rarely_read_as_synchronized(phi):
+    rng = np.random.default_rng(int(phi * 100) + 11)
+    sync = np.array([s.analyze(_scaled(_ar1(phi, 150, rng)), _scaled(_ar1(phi, 150, rng)))["sync_score"]
+                     for _ in range(200)])
+    assert np.mean(sync >= 0.3) <= 0.05          # was 88% at phi 0.9 before calibration
+    assert np.mean(sync) < 0.05
+
+
+def test_chance_level_rises_with_persistence_and_with_shorter_windows():
+    rng = np.random.default_rng(4)
+    white = s.chance_level(rng.normal(size=150), rng.normal(size=150))
+    slow = s.chance_level(_ar1(0.97, 150, rng), _ar1(0.97, 150, rng))
+    short = s.chance_level(rng.normal(size=60), rng.normal(size=60))
+    assert 0.15 < white < 0.3 < slow < 0.95
+    assert short > white
+
+
+def test_calibration_table_is_monotone_and_matches_white_noise_theory():
+    assert np.all(np.diff(s.CHANCE_TABLE_LOG_INFLATION) > 0)
+    assert np.all(np.diff(s.CHANCE_TABLE_R95) >= 0)
+    # 95th percentile of the peak |r| over 61 lags of 150 white samples is about 0.28
+    assert abs(float(np.interp(0.0, s.CHANCE_TABLE_LOG_INFLATION, s.CHANCE_TABLE_R95)) - 0.28) < 0.02
+
+
+def test_strong_coupling_still_reads_high_with_the_right_lag():
+    rng = np.random.default_rng(8)
+    base = _ar1(0.9, 160, rng)
+    a = base[9:159]
+    b = 0.95 * base[:150] / base.std() + 0.31 * rng.normal(size=150)
+    m = s.analyze(_scaled(a), _scaled(b))
+    assert m["sync_score"] > 0.6 and abs(m["lag_ms"] - 300) < 1000 / HZ
+    assert m["sync_raw"] >= m["sync_score"] and 0 < m["chance_r"] < 1
+
+
+def test_tension_hovering_at_threshold_fires_once_until_it_calms():
+    det = s.TriggerDetector()
+    fires = []
+    for i in range(30 * 60):                       # a minute of tension flickering 0.70-0.80
+        t = i / 30
+        r = det.update(t, 0.5, 0.75 + 0.05 * math.sin(i * 1.7), full=True)
+        if r:
+            fires.append(r["kind"])
+    assert fires == ["tension"]
+    for i in range(75):                            # 2.5 s of calm re-arms it
+        det.update(60 + i / 30, 0.5, 0.3, full=True)
+    assert det.update(63.0, 0.5, 0.8, full=True)["kind"] == "tension"
+
+
+def test_tension_crossing_inside_cooldown_is_held_until_cooldown_ends():
+    det = s.TriggerDetector()
+    det.last_fire = 0.0                            # a debate just started
+    assert det.update(1.0, 0.5, 0.9, full=True) is None
+    r = None
+    t = 1.0
+    while r is None and t < 12:
+        t += 1 / 30
+        r = det.update(t, 0.5, 0.9, full=True)
+    assert r["kind"] == "tension" and 8.0 <= t < 8.1
+
+
+def test_sync_shift_needs_a_full_window_and_a_move_between_evidence_levels():
+    det = s.TriggerDetector()
+    for i in range(60):                            # big swing while the window is still filling
+        assert det.update(i / 30, 0.0 if i < 30 else 0.9, 0.1, full=False) is None
+    det = s.TriggerDetector()
+    fired = [det.update(i / 30, 0.45 if (i // 45) % 2 else 0.9, 0.1, full=True) for i in range(300)]
+    assert not any(fired)                          # 0.45 <-> 0.9 swings stay inside "clear evidence"
+    det = s.TriggerDetector()
+    r = None
+    for i in range(150):
+        r = r or det.update(i / 30, 0.05 if i < 60 else 0.85, 0.1, full=True)
+    assert r and r["kind"] == "sync_shift" and r["direction"] == "rose"
