@@ -42,8 +42,8 @@ const Instruments = () => {
           </Link>
           <nav className="nav-actions" aria-label="Site">
             <Link className="study-nav" to="/">Studio</Link>
-            <a className="study-nav" href="#eat-tribunal">E.A.T. Tribunal</a>
-            <a className="study-nav" href="#signal-room">Signal Room</a>
+            <a className="study-nav instruments-anchor" href="#eat-tribunal">E.A.T. Tribunal</a>
+            <a className="study-nav instruments-anchor" href="#signal-room">Signal Room</a>
             <ThemeToggle />
           </nav>
         </header>
@@ -52,7 +52,7 @@ const Instruments = () => {
           <section className="showcase-hero instruments-hero">
             <div className="hero-copy">
               <p className="eyebrow">Local instruments</p>
-              <h2>Two instruments that run on your own computer.</h2>
+              <h2>Two instruments. Your own machine.</h2>
               <p className="hero-subcopy">
                 In the spirit of Bell Labs’ Experiments in Art and Technology, the E.A.T. Cymatic Tribunal and
                 Signal Room compare how you move with how you sound. Four R.A.I.N. Lab agents debate each shift,

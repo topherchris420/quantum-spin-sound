@@ -935,7 +935,15 @@
 
 /* Local instruments page: run instructions for the E.A.T. Tribunal and Signal Room. */
 .instruments-main { display: grid; gap: 1rem; }
-.instruments-hero { grid-template-columns: minmax(0, 1fr); }
+.instruments-hero { grid-template-columns: minmax(0, 1fr); min-height: 0; }
+.instruments-hero .hero-copy { min-height: 0; }
+.instruments-hero .hero-copy h2 { max-width: 14ch; font-size: clamp(2rem, 7vw, 5.2rem); line-height: .95; }
+.instrument-panel { scroll-margin-top: 6.5rem; }
+@media (max-width: 760px) {
+  .nav-actions { flex-wrap: wrap; row-gap: .35rem; }
+  .instruments-anchor { display: none; }
+  .instruments-hero .hero-copy { padding: 1.25rem; }
+}
 .brand-lockup:focus-visible, .study-nav:focus-visible, .instrument-code:focus-visible { outline: 3px solid hsl(var(--ring)); outline-offset: 3px; }
 .instrument-panel h3 { margin: 1.25rem 0 .45rem; font-size: 1.05rem; font-weight: 650; }
 .instrument-panel p + p { margin-top: .65rem; }
