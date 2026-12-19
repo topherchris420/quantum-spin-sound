@@ -14,6 +14,7 @@ import { ThemeToggle } from "@/components/ThemeToggle";
 import { toast } from "sonner";
 import { Code2, Maximize2, Minimize2, Music, Radio, Waves } from "lucide-react";
 import { motion } from "framer-motion";
+import { Link } from "react-router-dom";
 
 const DEFAULT_CODE = `stack(
   // Section 1: Vers3Dynamics — Living Resonant Field (ascending arpeggio for energy transfer)
@@ -549,6 +550,7 @@ const Index = () => {
           </div>
           <div className="nav-actions">
             <a className="study-nav" href="#two-paths">Listening study</a>
+            <Link className="study-nav" to="/instruments">Local instruments</Link>
             <span>Sample score</span>
             <span>Vinyl scratch</span>
             <span>Wave field</span>
