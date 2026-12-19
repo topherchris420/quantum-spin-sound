@@ -265,6 +265,42 @@ class FakeOllama:
         self.thread.join(timeout=5)
 
 
+def test_loopback_ollama_does_not_use_proxy_environment(monkeypatch):
+    monkeypatch.setenv("ALL_PROXY", "http://127.0.0.1:1")
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:1")
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.delenv("no_proxy", raising=False)
+    with FakeOllama() as fake:
+        async def probe():
+            client = s.OllamaClient(fake.url)
+            try:
+                return await client.probe()
+            finally:
+                await client.close()
+        assert asyncio.run(probe())
+
+
+@pytest.mark.parametrize(("url", "trust_env"), [
+    ("http://localhost:11434", False),
+    ("http://127.0.0.2:11434", False),
+    ("http://[::1]:11434", False),
+    ("https://model.example.invalid", True),
+])
+def test_ollama_transport_policy(monkeypatch, url, trust_env):
+    observed = {}
+    monkeypatch.setattr(s.httpx, "AsyncClient", lambda **kwargs: observed.update(kwargs))
+    s.OllamaClient(url)
+    assert observed["trust_env"] is trust_env
+
+
+def test_forced_mock_does_not_construct_model_client(monkeypatch):
+    def unavailable(*args, **kwargs):
+        pytest.fail("mock mode must not create a model client")
+    monkeypatch.setattr(s, "OllamaClient", unavailable)
+    inst = s.Instrument(s.Config(force_mock=True, source="synthetic"))
+    assert inst.status()["tribunal"]["mode"] == "mock"
+
+
 def test_ollama_path_end_to_end_against_an_http_fake():
     with FakeOllama() as fake:
         sent = []

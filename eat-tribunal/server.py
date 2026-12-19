@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import ipaddress
 import json
 import logging
 import math
@@ -820,7 +821,15 @@ class OllamaClient:
         self.available = False
         self.detail = "not probed"
         self.timeout = timeout
-        self._client = httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=2.0))
+        host = urlparse(self.base_url).hostname or ""
+        try:
+            loopback = ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            loopback = host == "localhost"
+        # The local model should remain usable on machines with a system
+        # proxy. Explicit non-loopback endpoints still honor proxy settings.
+        self._client = httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=2.0),
+                                         trust_env=not loopback)
 
     async def close(self) -> None:
         await self._client.aclose()
@@ -983,7 +992,7 @@ class Instrument:
         self.hub = Hub()
         self.engine = LeadLagEngine()
         self.trigger = TriggerDetector()
-        self.ollama = OllamaClient(config.ollama_url, config.model)
+        self.ollama = None if config.force_mock else OllamaClient(config.ollama_url, config.model)
         self.tribunal = Tribunal(self.hub.broadcast, self.ollama, force_mock=config.force_mock)
         self.browser = BrowserCapture()
         self.source: CaptureSource = CaptureSource()
@@ -1084,7 +1093,7 @@ class Instrument:
         last_probe = -1e9
         loop = asyncio.get_running_loop()
         while True:
-            if not self.config.force_mock and loop.time() - last_probe >= self.config.probe_interval:
+            if self.ollama is not None and loop.time() - last_probe >= self.config.probe_interval:
                 was = (self.ollama.available, self.ollama.model)
                 await self.ollama.probe()
                 last_probe = loop.time()
@@ -1094,9 +1103,9 @@ class Instrument:
             await asyncio.sleep(1.0)
 
     async def start(self) -> None:
-        if not self.config.force_mock:
+        if self.ollama is not None:
             await self.ollama.probe()
-        log.info("tribunal: %s", "mock mode forced" if self.config.force_mock else self.ollama.detail)
+        log.info("tribunal: %s", self.ollama.detail if self.ollama is not None else "mock mode forced")
         await self.set_source(self.config.source)
         self.tasks = [asyncio.create_task(self.telemetry_loop(), name="telemetry"),
                       asyncio.create_task(self.status_loop(), name="status"),
@@ -1110,7 +1119,8 @@ class Instrument:
                 await task
         with contextlib.suppress(Exception):
             await asyncio.to_thread(self.source.stop)
-        await self.ollama.close()
+        if self.ollama is not None:
+            await self.ollama.close()
 
     async def convene(self, note: str = "manual convene from the control panel") -> bool:
         m = self.metrics or {}

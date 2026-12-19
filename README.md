@@ -24,6 +24,12 @@ In the [listening study](https://bell-labs.vercel.app/#two-paths), play A and B 
 
 A [second study](https://bell-labs.vercel.app/#seventy-two-counts) plays the legion counts that the *Goetia* gives its seventy-two spirits, one note per spirit, from 6 legions at G3 to Paimon's 200 at G5. One phrase keeps the book's order; the other plays the same counts shuffled once with a fixed seed (1916), which leaves only Forneus in place. Which button plays which is decided at random on each visit, and the answer sits behind a reveal. The counts are copied from [Vanta's checked dataset](https://github.com/topherchris420/vanta/blob/b6710116c7ca62cad4f8ef5d2242c6caf81e7676/data/goetia/spirits.json), read from the 1916 printing, and the [tests](tests/legion-study.test.js) pin them. The pitch mapping is a creative choice; telling the phrases apart, or failing to, is a result either way, and nothing here claims the book orders its spirits as a melody.
 
+## When two signals only look in sync
+
+The browser studio above is a musical instrument. The [Cymatic Tribunal](eat-tribunal/README.md) is a separate local experiment with motion, sound and a reactive plate. Start with generated inputs: **no camera, microphone or model required**.
+
+In [600 simulated pairs of unrelated, slowly changing signals](eat-tribunal/bench/RESULTS.md#1-false-synchronization-unrelated-pairs-one-5-s-window-600-pairs-each), the share of five-second windows scoring at least 0.30 fell from 88% to 1% for the AR(1) 0.9 condition. The trade-off: weaker planted coupling can also score lower. These are synthetic benchmarks, not measurements from a room. The separate [Signal Room](signal-room/README.md) engine is unchanged.
+
 ## What actually works
 
 | Part | Current implementation | Evidence in the code |
