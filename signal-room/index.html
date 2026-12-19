@@ -35,6 +35,7 @@ details{padding:13px 0;border-bottom:1px solid var(--line);font-size:13px}summar
 <div class="controls" aria-label="Instrument controls">
 <button class="primary" id="demo">Run demo</button>
 <button id="live">Start camera + mic</button>
+<button id="wifi" disabled title="Start the server with SIGNAL_WIFI set to use Wi-Fi sensing">Start Wi-Fi + mic</button>
 <button id="stop" disabled>Stop</button>
 <button id="audio" aria-pressed="false" disabled>Sound off</button>
 <button id="hold" aria-pressed="false">Hold plate</button>
@@ -50,13 +51,14 @@ details{padding:13px 0;border-bottom:1px solid var(--line);font-size:13px}summar
 <div class="side">
  <div class="caption"><h2>02 / Dual trace</h2><span class="slug">5 seconds / 30 Hz</span></div>
  <canvas class="scope" width="600" height="168" id="scope" role="img" aria-label="Five-second visual motion and audio envelope traces"></canvas>
- <p class="legend">A solid: motion energy · B dashed: mic envelope</p>
+ <p class="legend" id="legend">A solid: motion energy · B dashed: mic envelope</p>
  <div class="metrics">
   <div class="metric"><label for="sync" class="slug">Sync</label><output id="sync" aria-live="off">—</output></div>
   <div class="metric"><label for="lag" class="slug">Signed lag</label><output id="lag" aria-live="off">—</output></div>
   <div class="metric"><label for="tension" class="slug">Tension</label><output id="tension" aria-live="off">—</output></div>
  </div>
  <p id="readout" class="readout">A positive lag means motion leads sound. A blank lag means the lead is unresolved.</p>
+ <p id="wifiline" class="readout" role="status" hidden></p>
  <div class="caption"><h2>03 / R.A.I.N. Telex</h2><span class="slug">Evidence ≠ cause</span></div>
  <div id="receipts" class="receipts" role="log" aria-label="R.A.I.N. tribunal receipts" tabindex="0"><p id="empty">No receipts yet. Demo inputs switch from a shared rhythm to jitter; the tribunal prints when a threshold is crossed.</p></div>
 </div>
@@ -76,7 +78,9 @@ const camera=el('camera'), thumb=document.createElement('canvas');
 thumb.width=80;thumb.height=60;
 const tc=thumb.getContext('2d',{willReadFrequently:true}), prev=new Uint8Array(thumb.width*thumb.height);
 const waiting='A positive lag means motion leads sound. A blank lag means the lead is unresolved.';
-let state=null, latest=null, initial=true, hold=false, audioOp=0, lastPaint=0, lastUI=0;
+let state=null, latest=null, initial=true, hold=false, audioOp=0, lastPaint=0, lastUI=0, wifi=null;
+const LEGEND={live:'A solid: motion energy · B dashed: mic envelope',demo:'A solid: motion energy · B dashed: mic envelope',
+  wifi:'A solid: Wi-Fi motion (no camera) · B dashed: mic envelope'};
 let sm=[.2,.5,.1];
 function resetUI() {
   latest=null;
@@ -86,6 +90,7 @@ function resetUI() {
 }
 function buttons(){
   el('demo').disabled=el('live').disabled=!!state;
+  el('wifi').disabled=!!state||!wifi||wifi.state==='error';
   el('stop').disabled=!state;
   el('audio').disabled=!state || !state.socket || state.socket.readyState!==1;
 }
@@ -104,7 +109,7 @@ function stop(note='Stopped · Camera, mic and synthesis off'){
     camera.pause();camera.srcObject=null;
     if(s.ctx && s.ctx.state!=='closed') s.ctx.close().catch(()=>{});
   }
-  resetUI();buttons();el('status').textContent=note;
+  resetUI();buttons();el('status').textContent=note;el('legend').textContent=LEGEND.live;
 }
 function session(mode){
   if(state) return;
@@ -132,7 +137,9 @@ function connect(s){
   ws.onopen=()=>{
     if(state!==s)return;
     s.start=performance.now();
-    el('status').textContent=s.mode==='demo'?'DEMO · Synthetic signals · No devices in use':'LIVE · Camera + mic on · Numeric features only';
+    el('status').textContent=s.mode==='demo'?'DEMO · Synthetic signals · No devices in use':
+      s.mode==='wifi'?'WI-FI · Mic on · Camera off · Motion from the local Wi-Fi sensor':'LIVE · Camera + mic on · Numeric features only';
+    el('legend').textContent=LEGEND[s.mode];
     buttons();s.clock=setInterval(()=>sample(s),1000/30);
   };
   ws.onmessage=e=>{
@@ -148,26 +155,29 @@ function connect(s){
   ws.onerror=()=>{if(state===s)stop('Couldn’t reach the local server · Devices off')};
 }
 el('demo').onclick=()=>{const s=session('demo');if(s)connect(s)};
-el('live').onclick=async()=>{
-  const s=session('live');if(!s)return;
-  el('status').textContent='Waiting for camera and microphone permission…';
+async function capture(mode){
+  const s=session(mode);if(!s)return;
+  const video=mode==='live';
+  el('status').textContent=video?'Waiting for camera and microphone permission…':'Waiting for microphone permission…';
   try{
     if(!navigator.mediaDevices?.getUserMedia)throw new Error('Open the app at http://127.0.0.1, not from a file.');
     s.ctx=new AudioContext();await s.ctx.resume();
     if(state!==s)return;
     const stream=await navigator.mediaDevices.getUserMedia({
-      video:{width:{ideal:320},height:{ideal:240},frameRate:{ideal:30,max:30}},
+      video:video?{width:{ideal:320},height:{ideal:240},frameRate:{ideal:30,max:30}}:false,
       audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
     if(state!==s){stream.getTracks().forEach(tr=>tr.stop());return}
-    s.media=stream;camera.srcObject=stream;
+    s.media=stream;if(video)camera.srcObject=stream;
     stream.getTracks().forEach(tr=>tr.addEventListener('ended',()=>{if(state===s)stop('A capture device disconnected · Devices off')}));
     s.mic=s.ctx.createMediaStreamSource(stream);s.an=s.ctx.createAnalyser();s.an.fftSize=2048;
     // Feed a silent sink to keep the graph active without mic monitoring.
     const sink=s.ctx.createGain();sink.gain.value=0;s.mic.connect(s.an);s.an.connect(sink).connect(s.ctx.destination);
-    s.samples=new Float32Array(s.an.fftSize);await camera.play();
+    s.samples=new Float32Array(s.an.fftSize);if(video)await camera.play();
     if(state===s)connect(s);
-  }catch(err){if(state===s)stop('Capture unavailable · '+(err.name==='NotAllowedError'?'Permission denied. Try demo or allow both devices.':err.message));}
-};
+  }catch(err){if(state===s)stop('Capture unavailable · '+(err.name==='NotAllowedError'?'Permission denied. Try demo or allow '+(video?'both devices.':'the microphone.'):err.message));}
+}
+el('live').onclick=()=>capture('live');
+el('wifi').onclick=()=>capture('wifi');
 el('stop').onclick=()=>stop();
 window.addEventListener('pagehide',()=>stop());
 el('hold').onclick=()=>{
@@ -226,13 +236,14 @@ function sample(s){
   if(s.mode==='demo'){
     [a,b]=demoPacket(t);s.pitch=null;
   }else{
-    a=motion(s);s.an.getFloatTimeDomainData(s.samples);
+    a=s.mode==='wifi'?0:motion(s);s.an.getFloatTimeDomainData(s.samples);
     let sum=0, sq=0;
     for(const v of s.samples){sum+=v;sq+=v*v}
     const n=s.samples.length,rms=Math.sqrt(Math.max(0,sq/n-(sum/n)**2));
     b=clamp(rms*7);
     if(t-s.lastPitch>.12){s.pitch=pitch(s.samples,s.ctx.sampleRate,rms);s.lastPitch=t}
   }
+  // In Wi-Fi mode the server supplies A from its sensor and ignores a.
   s.socket.send(JSON.stringify({source:s.mode,t:+t.toFixed(4),a:+a.toFixed(4),b:+b.toFixed(4),pitch_hz:s.pitch}));
 }
 function synth(s){
@@ -325,6 +336,7 @@ function paint(now){
       (d.phase_deg===null?'':' · phase '+d.phase_deg+'° @ '+d.phase_hz+' Hz'))+
       (d.pitch_hz?' · mic pitch ≈ '+d.pitch_hz+' Hz':'');
     }
+    if(d&&d.wifi){wifi=d.wifi;showWifi()}
   }
   if(initial||(!hold&&now-lastPaint>(reduced.matches?320:15))){
     lastPaint=now;initial=false;
@@ -333,7 +345,25 @@ function paint(now){
     renderPlate(reduced.matches?0:now/600);
   }
 }
-buttons();drawScope([]);requestAnimationFrame(paint);
+function showWifi(){
+  const line=el('wifiline');
+  if(!wifi){line.hidden=true;return}
+  const w=wifi;line.hidden=false;
+  const head='Wi-Fi sensor · '+w.label+' · ';
+  if(w.state==='error')line.textContent=head+'error: '+w.error;
+  else if(w.state==='waiting')line.textContent=head+'waiting for packets';
+  else if(w.state==='stale')line.textContent=head+'no packets for over a second';
+  else if(w.state==='calibrating')line.textContent=head+'calibrating, keep the room still';
+  else line.textContent=head+(w.moving?'MOTION ':'still ')+w.motion.toFixed(2)+' · '+w.rate_hz+' pkt/s'+
+    (w.subcarriers>1?' · '+w.subcarriers+' subcarriers':'')+(w.acf===null?'':' · acf '+w.acf.toFixed(2));
+}
+async function loadConfig(){
+  try{
+    const r=await fetch('/config',{cache:'no-store'});
+    if(r.ok){wifi=(await r.json()).wifi;showWifi();buttons()}
+  }catch(_){}
+}
+buttons();drawScope([]);requestAnimationFrame(paint);loadConfig();setInterval(()=>{if(!state)loadConfig()},1000);
 </script>
 </body>
 </html>

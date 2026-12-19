@@ -12,7 +12,9 @@ Signal-Room/
 ├── launch.py
 ├── server.py
 ├── index.html
+├── wifi_motion.py        # optional Wi-Fi motion sensing (section 4)
 ├── test_signal_room.py
+├── test_wifi_motion.py
 └── smoke_test.py
 ```
 
@@ -63,7 +65,67 @@ The tribunal triggers when tension crosses 0.75 or sync moves by more than 0.40 
 
 The app serves only loopback, rejects cross-origin WebSockets and saves no captures or receipts. Only summary telemetry and prior turns in the current debate are sent to the loopback Ollama process. If Ollama is shared, separately configured, or logged, its own settings still apply. Use only on a trusted personal machine and don't publish or forward the local port.
 
-## 4. Verify
+## 4. Wi-Fi motion sensing (no camera)
+
+> **Use this only in your own home, on your own network and equipment, and only where the people present know it's running.** It senses that something moved, not who, but it can still tell when someone is home and moving about, so treat it with the same care as a camera.
+
+Signal Room can take Stream A from Wi-Fi instead of the webcam. When someone moves, they change how the radio signal bounces between a transmitter and a receiver. Radios that report **channel state information (CSI)** give the strength of every subcarrier for every packet; a still room keeps that pattern steady and a moving body makes it fluctuate. `wifi_motion.py` turns those reports into a 0–1 motion level and a *motion / still* flag. The page's **Start Wi-Fi + mic** button then compares that level with the mic. The camera is never opened.
+
+### What hardware it needs
+
+An ordinary laptop **cannot** capture CSI: the standard Wi-Fi drivers on Windows, macOS and most Linux machines don't expose it. You need one of these:
+
+| Source | Hardware | `SIGNAL_WIFI` value | Notes |
+|---|---|---|---|
+| ESP32 over USB (recommended) | An ESP32 board running Espressif's [esp-csi](https://github.com/espressif/esp-csi) (`csi_recv_router`, or a `csi_send` / `csi_recv` pair) or [ESP32-CSI-Tool](https://github.com/StevenMHernandez/ESP32-CSI-Tool) | `esp32-serial:/dev/ttyUSB0` (Windows `COM4`, macOS `/dev/cu.usbserial-…`) | Add `,baud=115200` if your firmware doesn't print at 921600. Needs pyserial (in `requirements.txt`). |
+| ESP32 over the network | The same firmware, set to send its `CSI_DATA` lines by UDP | `esp32-udp:5566,from=192.168.1.40` | Listens on all interfaces; `from=` ignores every other sender. |
+| Raspberry Pi 3B+ / 4 | [Nexmon CSI](https://github.com/seemoo-lab/nexmon_csi) on the Pi's bcm43455c0 | `nexmon-udp:5500` | Run Signal Room on the Pi, or forward port 5500 to your laptop and add `from=`. Other Nexmon chips use a format this version doesn't decode. |
+| Intel 5300 | The Linux 802.11n CSI Tool | `replay:capture.csv` | Record with the tool, export amplitudes as `t,amp1,amp2,…` (for example with the csiread Python package), then replay. Live capture isn't supported. |
+| Linux laptop, signal strength only | Any connected Wi-Fi card | `rssi:wlan0` | Low fidelity: one number in 1 dB steps, updated only as fast as the driver refreshes it. Expect it to notice someone walking between you and the router, and little else. Not available on macOS or Windows. |
+| No hardware | | `synthetic` | A simulated room where someone walks for 7 s out of every 20. |
+
+**Placement.** CSI sees movement best near the line between transmitter and receiver. A practical setup is an ESP32 across the room from your router, with something on the network sending it steady traffic (esp-csi's router example pings the router itself). Aim for at least 50 packets per second; the status line shows the rate.
+
+### Run it
+
+```sh
+# macOS / Linux
+export SIGNAL_WIFI=esp32-serial:/dev/ttyUSB0
+python3.12 launch.py
+```
+
+```powershell
+# Windows PowerShell
+$env:SIGNAL_WIFI = "esp32-serial:COM4"
+py -3.12 launch.py
+```
+
+The Wi-Fi status line under the readout appears as soon as the page loads. Keep the room still for the first few seconds while it settles, then press **Start Wi-Fi + mic**. Only the microphone is requested.
+
+To watch the meter on its own, record a session, or replay one:
+
+```sh
+python wifi_motion.py esp32-serial:/dev/ttyUSB0                   # live meter in the terminal
+python wifi_motion.py esp32-serial:/dev/ttyUSB0 --record room.csv  # also save amplitudes
+SIGNAL_WIFI=replay:room.csv,loop=1 python server.py               # play it back through Signal Room
+```
+
+Nothing is saved unless you use `--record`.
+
+### How it works
+
+Each packet's subcarrier amplitudes are divided by their own mean, which cancels the automatic gain jumps cheap radios make, and guard and null subcarriers are dropped. Over the last 0.6 s, the spread of each subcarrier (its coefficient of variation) is averaged across subcarriers. A noise floor tracks a low quantile of that energy, so it learns the quiet room; while motion is flagged it doesn't rise for two minutes, so a long walk isn't mistaken for the new quiet. The motion level is how far the energy sits above the floor (`sensitivity=3` by default; add `,sensitivity=2` to the source to make it more sensitive). The lag-1 autocorrelation of the amplitudes, the statistic WiDetect uses (Zhang et al., *IEEE JSAC*, 2019), is shown too and, at 40 packets per second or more, has to agree before the flag says motion.
+
+The level trails the movement by about 0.4 s because of its window, so the server pairs it with the mic reading from 0.4 s earlier before measuring lead and lag. Radio and serial delays aren't included in that correction.
+
+### What it can't tell you
+
+- It detects **movement**, not presence. Someone sitting still reads as *still*. Breathing detection would need a cleaner link and a different method.
+- Pets, fans, doors, curtains and other devices' traffic all move the channel. The tribunal says so, and Elena still returns **UNCERTAIN**.
+- It doesn't identify people, count them or locate them.
+- It isn't a security or safety device.
+
+## 5. Verify
 
 In the virtual environment, run:
 

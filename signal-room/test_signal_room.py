@@ -88,5 +88,58 @@ class EngineTests(unittest.TestCase):
         finally:
             server.FORCE_RULES=original
 
+class FakeWifi:
+    """Stands in for server.WIFI so these tests need no radio."""
+    enabled=True
+    def __init__(self,levels): self.levels=iter(levels)
+    def level(self,now=None): return next(self.levels,None)
+    def status(self): return dict(source="synthetic",label="simulated room",state="live",motion=.4,moving=True)
+
+
+class WifiServerTests(unittest.TestCase):
+    def setUp(self):
+        self.original=server.WIFI
+    def tearDown(self):
+        server.WIFI=self.original
+
+    def test_wifi_source_takes_a_from_the_sensor(self):
+        rng=np.random.default_rng(8)
+        wifi=rng.uniform(.1,.9,175)
+        server.WIFI=FakeWifi(wifi)
+        # The sensor's level trails the movement by DELAY_S (12 frames at 30 Hz):
+        # a sound made with the movement arrives 12 frames before its level.
+        shift=round(server.wifi_motion.DELAY_S*30)
+        self.assertAlmostEqual(shift,server.wifi_motion.DELAY_S*30)
+        mic=np.concatenate([wifi[shift:],np.full(shift,.5)])
+        s=server.Stream()
+        for j in range(175):
+            # The page's own "a" is ignored in Wi-Fi mode.
+            s.ingest(dict(source="wifi",a=.99,b=float(mic[j]),t=j/30),j/30)
+        m=s.snapshot(175/30)
+        self.assertEqual(m["source"],"wifi")
+        self.assertEqual(m["wifi"]["state"],"live")
+        self.assertAlmostEqual(m["trace"][-1][0],round(wifi[-1],3),places=3)
+        self.assertEqual(m["lag_ms"],0)
+        self.assertGreater(m["sync_score"],.99)
+
+    def test_no_wifi_reading_means_no_sample(self):
+        server.WIFI=FakeWifi([])
+        s=server.Stream()
+        s.ingest(dict(source="wifi",a=.5,b=.5,t=1),1)
+        self.assertEqual(s.snapshot(1)["quality"],"waiting for samples")
+
+    def test_wifi_rules_and_config(self):
+        m={"lag_ms":200,"sync_score":.8,"phase_deg":None,"source":"wifi"}
+        lines=[server.rules(i,m) for i in range(4)]
+        self.assertIn("radio channel",lines[0])
+        self.assertIn("Wi-Fi motion leads sound",lines[2])
+        self.assertTrue(lines[3].startswith("UNCERTAIN"))
+        from fastapi.testclient import TestClient
+        client=TestClient(server.app,base_url="http://127.0.0.1:8000")
+        self.assertEqual(client.get("/config").json(),{"wifi":None})
+        server.WIFI=FakeWifi([])
+        self.assertEqual(client.get("/config").json()["wifi"]["label"],"simulated room")
+
+
 if __name__=="__main__":
     unittest.main()

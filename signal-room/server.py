@@ -1,6 +1,7 @@
 """Signal Room: an instrument for comparing two streams, not proving a cause."""
 import asyncio
 from collections import deque
+from contextlib import asynccontextmanager
 import json
 import os
 import sys
@@ -8,12 +9,14 @@ import webbrowser
 from pathlib import Path
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 import httpx
 import numpy as np
 from scipy import signal
 import uvicorn
+
+import wifi_motion
 
 HZ = 30
 N = 5 * HZ
@@ -25,7 +28,21 @@ if MODEL not in MODELS:
     raise ValueError("SIGNAL_MODEL must be llama3.2 or mistral (local models only)")
 FORCE_RULES = os.environ.get("SIGNAL_MOCK") == "1"
 PORT = int(os.environ.get("SIGNAL_PORT", "8000"))
-app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+# Optional Wi-Fi motion source for Stream A (see wifi_motion.py), e.g.
+# SIGNAL_WIFI=esp32-serial:/dev/ttyUSB0. Off unless set.
+WIFI = wifi_motion.WifiSensor(os.environ.get("SIGNAL_WIFI", "off"))
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    WIFI.start()
+    try:
+        yield
+    finally:
+        await asyncio.to_thread(WIFI.stop)
+
+
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
 HEADERS = {
     "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self' ws://127.0.0.1:* ws://localhost:*; img-src 'self'; media-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
@@ -43,6 +60,15 @@ ROLES = (
 @app.get("/")
 async def index():
     return FileResponse(Path(__file__).with_name("index.html"), headers=HEADERS)
+
+
+@app.get("/config")
+async def config():
+    return JSONResponse({"wifi": wifi_status()}, headers=HEADERS)
+
+
+def wifi_status():
+    return WIFI.status() if WIFI.enabled else None
 
 
 def bounded(x, hi=1.0):
@@ -106,11 +132,27 @@ class Stream:
         self.received = None
         self.source = None
         self.pitch = None
+        self.mic = deque(maxlen=64)  # recent (t, b) for the Wi-Fi delay shift
 
     def ingest(self, data, now):
-        if not isinstance(data, dict) or data.get("source") not in ("demo", "live"):
+        if not isinstance(data, dict) or data.get("source") not in ("demo", "live", "wifi"):
             return
         a, b, t = bounded(data.get("a")), bounded(data.get("b")), bounded(data.get("t"), 1e8)
+        if data["source"] == "wifi":
+            # Stream A comes from the server's own Wi-Fi sensor, not the page.
+            # Its level trails the movement by about DELAY_S, so pair it with
+            # the mic reading from that long ago.
+            a = WIFI.level() if WIFI.enabled else None
+            if b is None or t is None:
+                return
+            if self.mic and t <= self.mic[-1][0]:
+                return
+            self.mic.append((t, b))
+            t -= wifi_motion.DELAY_S
+            if t < self.mic[0][0]:
+                return
+            times, values = zip(*self.mic)
+            b = float(np.interp(t, times, values))
         if None in (a, b, t) or min(a,b,t) < 0:
             return
         if self.rows and (self.source != data["source"] or now-self.received > .45):
@@ -133,7 +175,7 @@ class Stream:
     def snapshot(self, now):
         base = dict(sync_score=0.0, phase_lag=.5, tension_index=0.0, lag_ms=None,
                     phase_deg=None, phase_hz=None, correlation=None, quality="waiting for samples",
-                    progress=0.0, trace=[], source=self.source, pitch_hz=None)
+                    progress=0.0, trace=[], source=self.source, pitch_hz=None, wifi=wifi_status())
         if not self.rows or now - self.received > .5:
             return base
         arr = np.array(self.rows)
@@ -178,16 +220,23 @@ class Trigger:
 
 def rules(i, m):
     lag, sync, phase = m["lag_ms"], m["sync_score"], m["phase_deg"]
-    direction = ("motion leads sound" if lag and lag > 0 else
-                 "sound leads motion" if lag and lag < 0 else "no resolved lead")
+    wifi = m.get("source") == "wifi"
+    motion = "Wi-Fi motion" if wifi else "motion"
+    direction = (f"{motion} leads sound" if lag and lag > 0 else
+                 f"sound leads {motion}" if lag and lag < 0 else "no resolved lead")
     return (
-        ("A repeated gesture and sound may be sharing a beat." if sync >= .45 else
+        (("Someone moving in the room may also be making the sound, so the radio channel and the mic share a beat."
+          if wifi else "A repeated gesture and sound may be sharing a beat.") if sync >= .45 else
          "The interaction may have changed, or one sensor may be picking up a different source."),
-        "Check auto-exposure, mic gain and room noise. A shared cue can align both sensors without one driving the other.",
+        ("Check for a fan, a pet, a door, or another device's traffic shaking the Wi-Fi channel, and for room noise in the mic. "
+         "A shared cue can align both without one driving the other." if wifi else
+         "Check auto-exposure, mic gain and room noise. A shared cue can align both sensors without one driving the other."),
         (f"The best match suggests {direction} ({abs(lag)} ms)." if lag else
          f"There is {direction}; the peak match is {sync:.2f}.") +
         (f" B relative to A measures {phase:+d}° at {m['phase_hz']:.1f} Hz." if phase is not None else ""),
-        "UNCERTAIN: This comparison cannot assign a cause. Repeat with the camera still, then with the mic muted at the source.",
+        ("UNCERTAIN: This comparison cannot assign a cause. Repeat with nobody moving, then with the mic muted at the source."
+         if wifi else
+         "UNCERTAIN: This comparison cannot assign a cause. Repeat with the camera still, then with the mic muted at the source."),
     )[i]
 
 
@@ -213,7 +262,9 @@ async def tribunal(queue, receipts, client):
                             "model": MODEL, "stream": False, "prompt": packet,
                             "system": instruction + " Write 1–2 short sentences. Work only from the packet. "
                             "It contains envelope statistics, not images or raw audio. Do not diagnose or infer identity. "
-                            "Association does not prove cause. Positive lag means motion leads sound.",
+                            "Association does not prove cause. Positive lag means motion leads sound." +
+                            (" Here motion is inferred from Wi-Fi channel variation, not a camera; it cannot say who moved."
+                             if m.get("source") == "wifi" else ""),
                             "options": {"temperature": .2, "num_predict": 96},
                         })
                         res.raise_for_status()
