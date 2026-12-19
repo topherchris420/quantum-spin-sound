@@ -28,7 +28,7 @@ eat-tribunal/
 │   ├── calibrate_null.py  # regenerates the chance table in server.py
 │   └── RESULTS.md         # December 19 calibration numbers
 └── tests/
-    └── test_server.py     # 37 tests: buffers, lead-lag math, calibration, triggers, tribunal, Ollama, WebSocket
+    └── test_server.py     # tests: buffers, lead-lag math, calibration, triggers, tribunal, Ollama, WebSocket
 ```
 
 ## Run it
@@ -41,6 +41,16 @@ python3 -m venv .venv
 source .venv/bin/activate            # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```
+
+### First run: generated signals, no devices
+
+```bash
+python server.py --source synthetic --mock --open
+```
+
+Press **START**. The generated performer moves through several signal relationships, and the Telex uses the rule-based mock. This mode does not open the camera, microphone or Ollama. Start here to learn the display before using a live input.
+
+### Optional: use a local model or live capture
 
 Start Ollama in a second terminal (optional; without it the tribunal runs in mock mode):
 
