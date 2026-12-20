@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="light">
 <title>Signal Room · Vers3Dynamics</title>
 <style>
@@ -53,7 +54,7 @@ details{padding:13px 0;border-bottom:1px solid var(--line);font-size:13px}summar
  <canvas class="scope" width="600" height="168" id="scope" role="img" aria-label="Five-second visual motion and audio envelope traces"></canvas>
  <p class="legend">A solid: simulated motion · B dashed: simulated sound</p>
  <div class="metrics">
-  <div class="metric"><label for="sync" class="slug">Sync</label><output id="sync" aria-live="off">—</output></div>
+  <div class="metric"><label for="sync" class="slug">Calibrated sync</label><output id="sync" aria-live="off">—</output></div>
   <div class="metric"><label for="lag" class="slug">Signed lag</label><output id="lag" aria-live="off">—</output></div>
   <div class="metric"><label for="tension" class="slug">Tension</label><output id="tension" aria-live="off">—</output></div>
  </div>
@@ -62,10 +63,114 @@ details{padding:13px 0;border-bottom:1px solid var(--line);font-size:13px}summar
  <div id="receipts" class="receipts" role="log" aria-label="R.A.I.N. tribunal receipts" tabindex="0"><p id="empty">Preparing a synthetic trace…</p></div>
 </div>
 </div>
-<details><summary>How this works</summary><p>The plate responds to two synthetic signals. The lead estimate is recalculated from a rolling window, not taken from the scenario label. Choosing a new input moves the whole window to that condition so you can compare it immediately. Positive lag means motion leads. Quiet or ambiguous timing is withheld. Tension is an estimate of high-frequency energy, not an emotional or health reading.</p><p>The four Telex entries are labeled rules, not an AI provider or a scientific finding. Even a perfect shared rhythm does not identify a physical cause.</p></details>
+<details><summary>How this works</summary><p>The plate responds to two synthetic signals. The lead estimate is recalculated from a rolling window, not taken from the scenario label. Choosing a new input moves the whole window to that condition so you can compare it immediately. Positive lag means motion leads. The sync meter compares the strongest detrended match with a simulated chance baseline for equally persistent signals. Lag is withheld for flat input, a match within chance, or competing peaks. The chance threshold is not a causal test or a guarantee across repeated windows. Tension is an estimate of high-frequency energy, not an emotional or health reading.</p><p>The four Telex entries are labeled rules, not an AI provider or a scientific finding. Even a perfect shared rhythm does not identify a physical cause.</p></details>
 <details open><summary>Bring your own signals</summary><p>For live camera and mic, start the local edition as described in README.md. This offline edition never accesses your devices.</p></details>
 <p class="foot slug">Vers3Dynamics · Builds instruments, not oracles.</p>
 </main>
+
+<script id="signal-analysis">
+'use strict';
+// Numerical port of signal-room/server.py (one 150-sample window, 30 Hz).
+const signalAnalysis=(()=>{
+  const HZ=30,N=150,L=15;
+  const logV=[-.530,-.256,-.086,.015,.144,.427,.916,1.351,1.609,1.819,2.002,2.171,2.326,2.496];
+  const r95s=[.209,.235,.251,.280,.293,.325,.396,.470,.541,.603,.655,.702,.757,.847];
+  const dot=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0);
+  const centered=x=>{const m=x.reduce((s,v)=>s+v,0)/x.length;return x.map(v=>v-m)};
+  const variance=x=>dot(x,x)/x.length;
+  const clamp=(x,lo,hi)=>Math.min(hi,Math.max(lo,x));
+  const round4=x=>Math.round(x*1e4)/1e4;
+  function detrend(x){
+    const c=centered(x), t=x.map((_,i)=>i-(x.length-1)/2), slope=dot(c,t)/dot(t,t);
+    return c.map((v,i)=>v-slope*t[i]);
+  }
+  function chanceLevel(x,y){
+    const a=centered(detrend(x)),b=centered(detrend(y));
+    const aa=dot(a,a),bb=dot(b,b);
+    let v=1;
+    if(aa>=1e-18&&bb>=1e-18){
+      for(let k=1;k<=40;k++){
+        let sa=0,sb=0;
+        for(let i=k;i<N;i++){sa+=a[i]*a[i-k];sb+=b[i]*b[i-k]}
+        v+=2*(1-k/41)*(sa/aa)*(sb/bb);
+      }
+    }
+    const z=Math.log(Math.max(.25,v)), j=logV.findIndex(t=>t>=z);
+    if(j<=0)return j===0?r95s[0]:r95s.at(-1);
+    return r95s[j-1]+(r95s[j]-r95s[j-1])*(z-logV[j-1])/(logV[j]-logV[j-1]);
+  }
+  function basis(n){
+    const hann=Array.from({length:n},(_,i)=>.5-.5*Math.cos(2*Math.PI*i/n));
+    const bins=Array.from({length:Math.floor(n/2)+1},(_,k)=>{
+      const w=Array.from({length:n},(_,i)=>2*Math.PI*k*i/n);
+      return [w.map(Math.cos),w.map(t=>-Math.sin(t)),k===0||k*2===n?1:2];
+    });
+    return {hann,bins,density:1/(HZ*dot(hann,hann))};
+  }
+  const full=basis(N), segment=basis(75);
+  function spectrum(x,table){
+    const w=centered(x).map((v,i)=>v*table.hann[i]);
+    return table.bins.map(([c,s,f])=>[dot(w,c),dot(w,s),f*table.density]);
+  }
+  function power(bins){return bins.map(([re,im,s])=>(re*re+im*im)*s)}
+  const sum=x=>x.reduce((a,b)=>a+b,0);
+  function highRatio(z){
+    const p=power(spectrum(z,full));
+    return sum(p.slice(20))/Math.max(sum(p),1e-12); // includes DC in total, as SciPy does
+  }
+  function spectralPhase(a,b,out){
+    // Welch/CSD, 75 samples, overlap 38; 3 windows starting at 0,37,74.
+    const pxx=new Array(38).fill(0),pyy=pxx.slice(),re=pxx.slice(),im=pxx.slice();
+    for(const start of [0,37,74]){
+      const x=spectrum(a.slice(start,start+75),segment),y=spectrum(b.slice(start,start+75),segment);
+      for(let k=0;k<x.length;k++){
+        const [ar,ai,f]=x[k], [br,bi]=y[k], scale=f/3;
+        pxx[k]+=(ar*ar+ai*ai)*scale;pyy[k]+=(br*br+bi*bi)*scale;
+        re[k]+=(ar*br+ai*bi)*scale;im[k]+=(ar*bi-ai*br)*scale;
+      }
+    }
+    let j=2;
+    const cross=k=>re[k]**2+im[k]**2;
+    for(let k=3;k<=7;k++)if(cross(k)>cross(j))j=k; // .6–3 Hz, bins spaced .4 Hz
+    const coherence=cross(j)/Math.max(pxx[j]*pyy[j],1e-12);
+    if(coherence>=.85&&Math.min(pxx[j]/Math.max(sum(pxx),1e-12),pyy[j]/Math.max(sum(pyy),1e-12))>=.20){
+      out.phase_deg=Math.round(Math.atan2(im[j],re[j])*180/Math.PI);
+      out.phase_hz=j*40/100;
+    }
+  }
+  function analyze(a,b){
+    const out={sync_score:0,phase_lag:.5,tension_index:0,lag_ms:null,correlation:null,
+      chance_r:null,sync_raw:null,phase_deg:null,phase_hz:null,quality:'quiet / flat'};
+    if(a.length!==N||b.length!==N||!a.every(Number.isFinite)||!b.every(Number.isFinite))return out;
+    const ac=centered(a),bc=centered(b),ad=Math.sqrt(variance(ac)),bd=Math.sqrt(variance(bc));
+    if(Math.min(ad,bd)<.002)return out;
+    const az=ac.map(v=>v/ad),bz=bc.map(v=>v/bd);
+    out.tension_index=round4(clamp((highRatio(az)+highRatio(bz))/2,0,1));
+    const x=detrend(a.slice(L,N-L)),xx=dot(x,x);
+    const scores=Array.from({length:2*L+1},(_,i)=>{
+      const y=detrend(b.slice(i,i+N-2*L));
+      return dot(x,y)/Math.max(Math.sqrt(xx*dot(y,y)),1e-12);
+    });
+    const peak=Math.max(...scores.map(Math.abs));
+    let j=-1;
+    for(let i=0;i<scores.length;i++){
+      // Stable ordering: nearest zero, then negative lag on a tie.
+      if(Math.abs(scores[i])>=peak-.002&&(j<0||Math.abs(i-L)<Math.abs(j-L)))j=i;
+    }
+    const lag=j-L,r=clamp(scores[j],-1,1),r95=chanceLevel(a,b),bar=Math.min(.95,.85*r95);
+    Object.assign(out,{correlation:round4(r),sync_raw:round4(Math.abs(r)),chance_r:round4(bar),
+      sync_score:round4(clamp((Math.abs(r)-bar)/(1-bar),0,1))});
+    if(Math.abs(r)<r95){out.quality='within chance';return out}
+    out.quality='ambiguous lag';
+    if(!scores.some((s,i)=>Math.abs(i-j)>=4&&Math.abs(s)>=Math.abs(r)-.035)){
+      Object.assign(out,{lag_ms:Math.round(1000*lag/HZ),phase_lag:round4(.5+lag/(2*L)),quality:'observable lag'});
+    }
+    spectralPhase(az,bz,out);
+    return out;
+  }
+  return {analyze};
+})();
+</script>
 
 <script>
 'use strict';
@@ -85,47 +190,28 @@ function readout(n,selected){
     return selected==='jitter'?[.48+.35*Math.sin(TAU*8.1*x),.48+.35*Math.sin(TAU*10.2*x+.8)]:
       [pulse(x),pulse(x-offset/30)];
   });
-  const a=trace.map(x=>x[0]),b=trace.map(x=>x[1]);
-  const s0=a.slice(15,135),center=x=>{const m=x.reduce((u,v)=>u+v,0)/x.length;return x.map(v=>v-m)};
-  const ac=center(s0), an=Math.hypot(...ac);
-  const scores=Array.from({length:31},(_,i)=>{
-    const bc=center(b.slice(i,120+i));
-    return ac.reduce((p,v,j)=>p+v*bc[j],0)/Math.max(1e-10,an*Math.hypot(...bc));
-  });
-  const best=Math.max(...scores.map(Math.abs));
-  const i=scores.map((r,i)=>({r,i})).filter(x=>Math.abs(x.r)>=best-.002).sort((x,y)=>Math.abs(x.i-15)-Math.abs(y.i-15))[0].i;
-  const resolved=best>=.3&&!scores.some((r,j)=>Math.abs(j-i)>=4&&Math.abs(r)>=best-.035);
-  // Hann-window DFT of the five-second envelopes. At 30 Hz, bin 20 is 4 Hz.
-  const band=x=>{
-    const c=center(x).map((v,j)=>v*(.5-.5*Math.cos(TAU*j/150)));
-    let sum=0,high=0;
-    for(let k=1;k<=75;k++){
-      let r=0,m=0;
-      for(let j=0;j<c.length;j++){const q=TAU*k*j/150;r+=c[j]*Math.cos(q);m+=c[j]*Math.sin(q)}
-      const p=(r*r+m*m)*(k===75?.5:1);
-      sum+=p;if(k>=20)high+=p;
-    }
-    return high/Math.max(1e-10,sum);
-  };
-  // The band ratio only changes slowly; sample it five times per second.
-  const tension=(band(a)+band(b))/2;
-  return {trace,sync_score:clamp(best),phase_lag:resolved?i/30:.5,lag_ms:resolved?Math.round((i-15)*1000/30):null,tension_index:tension,progress:1};
+  return {trace,progress:1,...signalAnalysis.analyze(trace.map(x=>x[0]),trace.map(x=>x[1]))};
 }
 function publish(d){
  drawScope(d.trace);
  el('sync').textContent=d.sync_score.toFixed(2);
  el('tension').textContent=d.tension_index.toFixed(2);
  el('lag').textContent=d.lag_ms===null?'—':(d.lag_ms>0?'+':'')+d.lag_ms+' ms';
- el('readout').textContent=d.lag_ms===null?'No resolved lead in this window.':
-   d.lag_ms===0?'No lead detected.':d.lag_ms>0?'A leads B in this window.':'B leads A in this window.';
- if(s.out && !paused) tune(s,d);
+ const detail=d.lag_ms===null?{
+   'quiet / flat':'Too little variation to estimate a lead.',
+   'within chance':'The strongest match could occur by chance.',
+   'ambiguous lag':'Several plausible lags; no lead reported.',
+ }[d.quality]:d.lag_ms===0?'Best alignment is at zero lag.':
+   d.lag_ms>0?'A leads B in this window.':'B leads A in this window.';
+ el('readout').textContent=detail+(d.sync_raw===null?'':` Raw |r|: ${d.sync_raw.toFixed(2)} · sync floor: ${d.chance_r.toFixed(2)}.`);
+ if(s.out && !paused && el('audio').getAttribute('aria-pressed')==='true') tune(s,d);
 }
 function print(d){
  const count=++serial;
  const lines=[
-  ['James','Hypothesis',d.lag_ms===null?'The inputs may no longer share a clear rhythm.':'The envelopes may share a rhythm with one shifted in time.'],
+  ['James','Hypothesis',d.lag_ms===null?'These inputs do not support a unique lead.':'The envelopes may share a rhythm; compare the signed lag.'],
   ['Jasmine','Hardware / Physics','These are synthetic inputs. In a real room, a shared cue or speaker feedback could also align the traces.'],
-  ['Luca','Geometry / Resonance',d.lag_ms===null?'The comparison cannot resolve a lead.':(d.lag_ms>=0?'A leads B by ':'B leads A by ')+Math.abs(d.lag_ms)+' ms in this window.'],
+  ['Luca','Geometry / Resonance',d.lag_ms===null?('No reported lag: '+d.quality+'.'):d.lag_ms===0?'The best alignment is at zero lag.':(d.lag_ms>0?'A leads B by ':'B leads A by ')+Math.abs(d.lag_ms)+' ms in this window.'],
   ['Elena','Logic / Verification','UNCERTAIN: Timing is not cause. Keep one input fixed and change the other before making a causal claim.'],
  ];
  el('receipts').replaceChildren();
@@ -145,7 +231,7 @@ function select(next){
 for(const k in cases)el(k).onclick=()=>select(k);
 el('pause').onclick=()=>{
  paused=!paused;el('pause').setAttribute('aria-pressed',String(paused));el('pause').textContent=paused?'Resume':'Pause';updateLabel();
- if(s.out){s.out.master.gain.cancelScheduledValues(s.ctx.currentTime);if(paused)s.out.master.gain.setTargetAtTime(0,s.ctx.currentTime,.03);else tune(s,latest)}
+ if(s.out){s.out.master.gain.cancelScheduledValues(s.ctx.currentTime);if(paused)s.out.master.gain.setTargetAtTime(0,s.ctx.currentTime,.03);else if(el('audio').getAttribute('aria-pressed')==='true')tune(s,latest)}
 };
 el('audio').onclick=async()=>{
  const active=el('audio').getAttribute('aria-pressed')==='true',token=++op;
