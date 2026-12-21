@@ -16,6 +16,9 @@ Signal-Room/
 ├── test_signal_room.py
 ├── test_wifi_motion.py
 ├── test_sync_calibration.py
+├── test_browser_parity.py
+├── check_browser_analysis.cjs
+├── check_offline_browser.py
 ├── smoke_test.py
 └── bench/                # chance table and benchmark, simulated signals only
 ```
@@ -141,6 +144,41 @@ python smoke_test.py
 ```
 
 On Windows, either activate the environment or replace `python` in those two commands with `.\.venv\Scripts\python.exe`. The smoke test starts its own loopback server and a delayed Ollama-compatible test endpoint, so stop any existing Signal Room and Ollama processes on ports 8000 and 11434 first. The test also checks fallback with no Ollama, WebSocket origin rejection, 30 Hz delivery, and the ordering of the four receipts.
+
+### Standalone browser parity
+
+The single-file edition runs the same 150-sample, 30 Hz analysis as the Python engine:
+fixed 120-sample detrended correlation across ±15 lags, a persistence-adjusted chance
+lookup, the same quiet/within-chance/ambiguous/observable gates, ≥4 Hz power fraction,
+and the optional shared-bin spectral phase estimate. The browser UI uses signed lag
+for panning; it does not mistake the optional spectral angle for a lead. The readout
+distinguishes raw |r| from calibrated sync and shows the scaled sync floor; the full
+simulated 95th-percentile cutoff, not that scaled floor, gates reported lag.
+
+Node (24 in CI) executes the exact inline JavaScript with the same 60 windows passed
+to Python by `test_browser_parity.py`. On the 48 seeded unrelated persistent pairs,
+raw |r| reached 0.30 in 39 windows; calibrated sync reached 0.30 in 2, and a lag was
+reported in 4. This is a small synthetic regression set, not an independent estimate
+of false alarms, a significance guarantee across rolling windows, or validation on
+real rooms, microphones, or Wi-Fi. Regular rhythms can yield competing peaks, and
+common drivers or inverted relationships can still align. A lead does not show cause.
+
+The separate offline Chromium smoke test checks a local `file://` open, keyboard
+controls, the two signed lag directions, chance withholding, changing canvas pixels,
+opt-in audio and mute, and absence of network/device calls. It checks audio state,
+not sound quality. Run it with Playwright installed and an available Chromium:
+
+```sh
+python -m pip install playwright==1.62.0
+python check_offline_browser.py "$(command -v google-chrome)"
+```
+
+The standalone edition still uses only simulated inputs and refreshes its analysis
+five times per second; it is not the live server's 30 Hz stream. Its rule-based Telex
+reports on explicit scenario changes rather than running the live debate triggers.
+There are no new
+runtime dependencies, permissions, network calls, or model requests for the HTML.
+The existing Atlas deployment and any previously downloaded ZIP are separate copies.
 
 ### Validation of this build
 

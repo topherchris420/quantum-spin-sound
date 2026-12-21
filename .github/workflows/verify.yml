@@ -1,4 +1,4 @@
-name: Verify studio and Tribunal
+name: Verify studio, Tribunal, and Signal Room
 
 on:
   push:
@@ -41,3 +41,28 @@ jobs:
           cache-dependency-path: eat-tribunal/requirements*.txt
       - run: python -m pip install -r requirements-dev.txt
       - run: python -m pytest -q
+
+  signal-room:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: signal-room
+    env:
+      SIGNAL_MOCK: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: signal-room/requirements.txt
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest discover -v
+      - run: python -m pip install playwright==1.62.0
+      - run: python check_offline_browser.py "$(command -v google-chrome)"
