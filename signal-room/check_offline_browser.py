@@ -6,8 +6,18 @@ No server, network, model or capture device is needed.
 from pathlib import Path
 import re
 import sys
+from time import monotonic
 
 from playwright.sync_api import expect, sync_playwright
+
+
+def wait_until(page, condition, description, timeout=5):
+    """Poll through the test driver; page-side wait_for_function requires unsafe-eval."""
+    deadline = monotonic() + timeout
+    while not condition():
+        if monotonic() >= deadline:
+            raise AssertionError(f"Timed out: {description}")
+        page.wait_for_timeout(50)
 
 
 def main(executable):
@@ -43,13 +53,16 @@ def main(executable):
         expect(lag).to_have_text("—")
         expect(page.locator("#readout")).to_contain_text("by chance")
         expect(page.locator("#tension")).to_have_text("1.00")
-        page.wait_for_function("(before) => document.querySelector('#plate').toDataURL() !== before", arg=before)
+        wait_until(page, lambda: page.locator("#plate").evaluate("(c)=>c.toDataURL()") != before,
+                   "the plate should change with the signal")
         audio.click()
         expect(audio).to_have_text("Sound on")
-        page.wait_for_function("testGains[0]?.gain.value > .01")
+        wait_until(page, lambda: page.evaluate("testGains[0]?.gain.value > .01"),
+                   "sound should fade in after opt-in")
         page.get_by_role("button", name="Pause").click()
         expect(page.locator("#status")).to_contain_text(re.compile("Paused"))
-        page.wait_for_function("testGains[0]?.gain.value < .001")
+        wait_until(page, lambda: page.evaluate("testGains[0]?.gain.value < .001"),
+                   "pausing should mute the output")
         audio.click()
         page.get_by_role("button", name="Resume").click()
         expect(audio).to_have_text("Sound off")
