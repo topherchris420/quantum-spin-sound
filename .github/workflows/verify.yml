@@ -66,3 +66,26 @@ jobs:
       - run: python -m unittest discover -v
       - run: python -m pip install playwright==1.62.0
       - run: python check_offline_browser.py "$(command -v google-chrome)"
+      - run: python check_replay.py "$(command -v google-chrome)"
+
+  wifi-sensor-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: wifi-sensor-check
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - run: npm ci
+      - run: npm run build && git diff --exit-code index.html
+      - run: node --test engine.test.mjs
+      - run: python -m pip install playwright==1.62.0
+      - run: python check_page.py "$(command -v google-chrome)"

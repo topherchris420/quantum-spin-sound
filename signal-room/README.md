@@ -3,24 +3,46 @@
 
 A localhost-only audiovisual instrument in the spirit of Experiments in Art and Technology. Move a hand, make a sound, and compare the two traces. The standing-wave plate responds immediately; the R.A.I.N. Telex prints four perspectives when the signals change sharply.
 
+## Watch Wi-Fi notice someone walking
+
+![Replay of a real recording. A line rises when someone starts walking, and a strip marks the walking the detector caught and missed.](real-recording.gif)
+
+Real recordings, no camera, mistakes included. Open **Watch a real recording.html** to play a typical walk and the worst one from the first version of the detector. It works offline and needs no hardware.
+
+The current version, on recordings it had never seen, with settings locked first:
+
+| Where | Walking caught | Empty room wrongly flagged |
+|---|---|---|
+| A living room | 85% of the time | 0.5% of the time |
+| A laboratory | 94% of the time | 1.0% of the time |
+
+Those figures cover six walks, and only the quarter of the time when enough packets arrived to give an answer. In another home, used to improve it, it still misses most walking (27% of the time caught, 53 of 84 walks noticed). Walking through walls hasn't been retested on unseen recordings. Signal Room has not been tested on hardware of our own. [Full results, failures included](bench/RESULTS.md#the-next-version-of-the-detector-december-22)
+
+**Want to test your own sensor this way?** Use the [Wi-Fi sensor check](../wifi-sensor-check/README.md).
+
+The recordings are other people's: [Khamaisi, Azizi and Rodrigues](https://zenodo.org/records/23574119), [Hari Prasad Sampatirao](https://zenodo.org/records/24669078) and [Warley Fernandes Xavier](https://zenodo.org/records/23960575) (all CC BY 4.0), [Andreas Demosthenous](https://github.com/AndrewDemsDS/esp32-wifi-csi-presence) (MIT), and [Wallhack1.8k](https://zenodo.org/records/13950918) by Julian Strohmayer and Martin Kampel, which is for non-commercial research only.
+
 ```text
 Signal-Room/
 ├── README.md
 ├── requirements.txt
 ├── Start Signal Room.cmd
 ├── Try Signal Room.html
+├── Watch a real recording.html   # real Wi-Fi recordings, offline
 ├── launch.py
 ├── server.py
 ├── index.html
 ├── wifi_motion.py        # optional Wi-Fi motion sensing (section 4)
 ├── test_signal_room.py
 ├── test_wifi_motion.py
+├── test_real_recordings.py
 ├── test_sync_calibration.py
 ├── test_browser_parity.py
 ├── check_browser_analysis.cjs
 ├── check_offline_browser.py
+├── check_replay.py
 ├── smoke_test.py
-└── bench/                # chance table and benchmark, simulated signals only
+└── bench/                # sync benchmark (simulated) and Wi-Fi benchmark (real recordings)
 ```
 
 ## 1. Try it first, then go live
@@ -109,7 +131,7 @@ $env:SIGNAL_WIFI = "rssi"
 py -3.12 launch.py
 ```
 
-The Wi-Fi status line under the readout appears as soon as the page loads. Keep the room still for the first few seconds while it settles, then press **Start Wi-Fi + mic**. Only the microphone is requested.
+The Wi-Fi status line under the readout appears as soon as the page loads. Keep the room still for the first minute while it learns the room, then press **Start Wi-Fi + mic**. Only the microphone is requested.
 
 To watch the meter on its own, record a session, or replay one:
 
@@ -123,7 +145,9 @@ Nothing is saved unless you use `--record`.
 
 ### How it works
 
-Each packet's subcarrier amplitudes are divided by their own mean, which cancels the automatic gain jumps cheap radios make, and guard and null subcarriers are dropped. Over the last 0.6 s, the spread of each subcarrier (its coefficient of variation) is averaged across subcarriers. A noise floor tracks a low quantile of that energy, so it learns the quiet room; while motion is flagged it doesn't rise for two minutes, so a long walk isn't mistaken for the new quiet. The motion level is how far the energy sits above the floor (`sensitivity=3` by default; add `,sensitivity=2` to the source to make it more sensitive). The lag-1 autocorrelation of the amplitudes, the statistic WiDetect uses (Zhang et al., *IEEE JSAC*, 2019), is shown too and, at 40 packets per second or more, has to agree before the flag says motion.
+Each packet's subcarrier amplitudes are divided by their own mean, which cancels the automatic gain jumps cheap radios make, and guard and null subcarriers are dropped. Over the last 0.6 s, the spread of each subcarrier (its coefficient of variation) is averaged across subcarriers. A noise floor tracks a low quantile of that energy, so it learns the quiet room; while motion is flagged it doesn't rise for two minutes, so a long walk isn't mistaken for the new quiet. The motion level is how far the energy sits above the floor (`sensitivity=3` by default; add `,sensitivity=2` to the source to make it more sensitive). 
+
+The *motion / still* flag uses a separate measure. Packet noise is unrelated from one packet to the next, while a moving body changes neighbouring packets alike, so the flag looks at the part of the variation that carries over from each packet to the next (the lag-1 autocovariance) over the last three seconds. **Keep the room still for the first minute:** the detector uses it to learn how much this room varies on its own, and sets its trigger just above that. Until then, and if someone moves during that minute, it uses a fixed trigger of 0.14. Movement far above the noise floor also counts, because fast walking can change completely between packets at 20 to 30 packets per second. Movement that lasts more than two minutes, such as a fan, becomes the room's usual state. Signal strength alone (`rssi`) has one number per packet and keeps the older floor-based rule.
 
 The level trails the movement by about 0.4 s because of its window, so the server pairs it with the mic reading from 0.4 s earlier before measuring lead and lag. Radio and serial delays aren't included in that correction.
 

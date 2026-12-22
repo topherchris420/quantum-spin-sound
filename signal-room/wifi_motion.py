@@ -70,6 +70,16 @@ ACF_MIN = 0.25
 FLOOR_Q = 0.2           # the floor tracks this quantile of the quiet energy
 FLOOR_RATE = 0.5        # log units per second (x6 while warming up)
 FLOOR_HOLD_S = 120.0    # motion longer than this starts to count as the new normal
+# The motion flag, for radios with many subcarriers. Settings come from recordings
+# listed in bench/RESULTS.md and were fixed before the final test there.
+MOVE_WINDOW_S = 3.0     # window for the movement measure: walking lasts, noise cancels
+MOVE_FRAMES = 24        # fewer packets than this in the window: no claim
+MOVE_ON = 0.14          # trigger until the room is learned, and the highest it can be
+MOVE_LEAST = 0.025      # the lowest it can be
+MOVE_OFF_RATIO = math.sqrt(0.5)     # the flag goes off below half the trigger's power
+QUIET_S, QUIET_SD = 60.0, 4.0       # learn the first minute: its average plus this many SDs
+STRONG = 4.0            # total energy this many floors up is movement even if packets are too
+                        # far apart to look alike (fast walking at 20-30 packets/s)
 MIN_FLOOR = 0.002       # coefficient of variation; 0.05 for one channel (RSSI's 1 dB steps)
 
 NEXMON_MAGIC = 0x1111
@@ -171,7 +181,8 @@ def parse_proc_wireless(text: str, iface: str) -> Optional[float]:
 class MotionDetector:
     """Turns timestamped amplitude frames into a motion level and a motion flag."""
 
-    def __init__(self, sensitivity: float = 3.0):
+    def __init__(self, sensitivity: float = 3.0, quiet_s: float = QUIET_S):
+        self.quiet_s = float(quiet_s)          # learn the room for this long
         self.sensitivity = float(sensitivity)  # energy this many floors above the floor -> 1.0
         self.frames: deque = deque()
         self.width: Optional[int] = None
@@ -185,10 +196,14 @@ class MotionDetector:
         self.rssi: Optional[float] = None
         self.dropped = 0
         self._last_eval: Optional[float] = None
-        self._view = dict(energy=None, acf=None, rate_hz=0.0, raw_level=0.0)
+        self.trigger = MOVE_ON      # movement that counts as motion in this room
+        self.learned = False        # True once the first minute has set the trigger
+        self._quiet: list = []
+        self.usual = 0.0            # movement that has gone on so long it is the new normal
+        self._view = dict(energy=None, acf=None, rate_hz=0.0, raw_level=0.0, movement=None)
 
     def reset(self) -> None:
-        self.__init__(self.sensitivity)
+        self.__init__(self.sensitivity, self.quiet_s)
 
     def push(self, t: float, amps, rssi: Optional[float] = None) -> bool:
         amps = np.asarray(amps, dtype=float).ravel()
@@ -243,6 +258,69 @@ class MotionDetector:
             acf = float(np.mean((centred[1:, live] * centred[:-1, live]).sum(axis=0) / power[live]))
         return energy, acf, rate
 
+    def _movement(self, now: float) -> Optional[float]:
+        """Power of the slow, sustained part of the channel's variation.
+
+        Packet noise is unrelated from one frame to the next, so it averages out
+        of the lag-1 autocovariance; a moving body changes successive frames
+        alike and stays in. It can be slightly negative in a still room, which
+        is what lets the first minute show how far noise alone can reach. None
+        means too few frames, or a single channel.
+        """
+        x = [a for t, a in self.frames if t > now - MOVE_WINDOW_S]
+        if len(x) < MOVE_FRAMES or (self.width or 0) < 2:
+            return None
+        x = np.stack(x)
+        med = np.median(x, axis=0)
+        x = x[:, med > 0.05 * max(float(np.median(med)), 1e-9)]
+        if x.shape[1] == 0:
+            return None
+        x = x / np.maximum(x.mean(axis=1, keepdims=True), 1e-9)
+        mean = x.mean(axis=0)
+        c = (x - mean) / np.maximum(mean, 1e-9)
+        return float(np.mean((c[1:] * c[:-1]).sum(axis=0))) / (len(c) - 1)
+
+    def _flag_movement(self, now: float, dt: float) -> None:
+        """Set the motion flag from the noise-corrected measure."""
+        power = self._movement(now)
+        if power is None:
+            self._view["movement"] = None
+            self.moving, self.moving_since = False, None
+            return
+        m = math.sqrt(max(power, 0.0))
+        self._view["movement"] = m
+        self._learn(now, power)
+        # Movement lasting minutes (a fan) becomes the usual state of the room.
+        # The usual level drops at once when the room gets quieter.
+        if m < self.usual:
+            self.usual = m
+        elif self.moving and now - (self.moving_since or now) >= FLOOR_HOLD_S:
+            self.usual += (m - self.usual) * min(1.0, dt / 10.0)
+        extra = 2.0 * self.usual if self.usual > self.trigger * MOVE_OFF_RATIO / 2 else 0.0
+        energy = self._view["energy"]
+        strong = energy is not None and self.floor is not None and energy >= STRONG * self.floor
+        if not self.moving:
+            if (m >= max(self.trigger, extra) or strong) and not self.warming(now):
+                self.moving, self.moving_since = True, now
+        elif m < MOVE_OFF_RATIO * max(self.trigger, extra) and not strong:
+            self.moving, self.moving_since = False, None
+
+    def _learn(self, now: float, power: float) -> None:
+        """Set the trigger from the first minute, which should be a quiet one.
+
+        Movement during that minute spreads the readings and pushes the trigger
+        up to MOVE_ON, so a room learned badly is no worse than one not learned.
+        """
+        if self.learned:
+            return
+        if now - self.first_t <= self.quiet_s:
+            if now - self.first_t >= MOVE_WINDOW_S:
+                self._quiet.append(power)
+        elif len(self._quiet) >= 100:
+            level = float(np.mean(self._quiet) + QUIET_SD * np.std(self._quiet))
+            self.trigger = math.sqrt(min(max(level, MOVE_LEAST ** 2), MOVE_ON ** 2))
+            self.learned, self._quiet = True, []
+
     def evaluate(self, now: float) -> dict:
         """Update and return the state at time now (seconds, same clock as push)."""
         if self.last_t is None:
@@ -253,10 +331,13 @@ class MotionDetector:
         self._last_eval = now
         if now - self.last_t > STALE_S:
             self.level, self.moving, self.below_since = 0.0, False, None
-            self._view.update(energy=None, acf=None, rate_hz=0.0, raw_level=0.0)
+            self._view.update(energy=None, acf=None, rate_hz=0.0, raw_level=0.0, movement=None)
             return self.state(now)
         energy, acf, rate = self._measure(now)
         self._view.update(energy=energy, acf=acf, rate_hz=rate)
+        many = (self.width or 0) > 1
+        if many:
+            self._flag_movement(now, dt)
         if energy is None:
             return self.state(now)
         least = MIN_FLOOR if (self.width or 0) > 1 else 0.05
@@ -282,6 +363,9 @@ class MotionDetector:
         raw = float(np.clip((energy / self.floor - 1.0) / self.sensitivity, 0.0, 1.0))
         self._view["raw_level"] = raw
         self.level += min(1.0, dt / SMOOTH_S) * (raw - self.level)
+        if many:
+            return self.state(now)
+        # One number per packet (signal strength only) keeps the floor-based rule.
         acf_ok = acf is None or rate < ACF_RATE_HZ or acf >= ACF_MIN
         if not self.moving:
             if raw >= ON_LEVEL and acf_ok and not self.warming(now):
@@ -311,7 +395,7 @@ class MotionDetector:
         return dict(state=phase, motion=round(self.level if phase == "live" else 0.0, 4),
                     moving=bool(self.moving and phase == "live"),
                     energy=r(self._view["energy"]), floor=r(self.floor), acf=r(self._view["acf"], 3),
-                    rate_hz=round(self._view["rate_hz"], 1), subcarriers=self.width,
+                    movement=r(self._view["movement"]), trigger=r(self.trigger), learned=self.learned, rate_hz=round(self._view["rate_hz"], 1), subcarriers=self.width,
                     rssi=self.rssi, dropped=self.dropped)
 
 

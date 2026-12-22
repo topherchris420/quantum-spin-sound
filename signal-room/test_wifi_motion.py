@@ -37,6 +37,69 @@ def free_udp_port():
         return s.getsockname()[1]
 
 
+def feed(d, seconds, hz, amplitude, noise=0.06, start=0.0, seed=1):
+    """Frames with packet noise plus an optional slow ripple; returns the flags."""
+    rng, base, flags = np.random.default_rng(seed), np.full(52, 20.0), []
+    phase = np.linspace(0, 6, 52)
+    for k in range(int(seconds * hz)):
+        t = start + k / hz
+        d.push(t, base * (1 + amplitude * np.sin(2 * np.pi * 1.0 * t + phase) + noise * rng.standard_normal(52)))
+        flags.append(d.evaluate(t)["moving"])
+    return flags
+
+
+class MovementFlagTests(unittest.TestCase):
+    def test_noise_alone_is_still(self):
+        self.assertLess(np.mean(feed(w.MotionDetector(), 60, 20, 0.0, noise=0.12)), 0.01)
+
+    def test_weak_walking_over_noise_is_motion(self):
+        d = w.MotionDetector()
+        feed(d, 30, 20, 0.0)
+        flags = feed(d, 30, 20, 0.22, start=30)
+        self.assertGreater(np.mean(flags[40:]), 0.95)
+        self.assertLess(np.mean(feed(d, 10, 20, 0.0, start=60)[60:]), 0.01)
+
+    def test_a_fan_becomes_the_usual_state(self):
+        d = w.MotionDetector()
+        flags = feed(d, 240, 20, 0.3)
+        self.assertTrue(flags[60 * 20])
+        self.assertFalse(any(flags[-20 * 20:]))
+        feed(d, 5, 20, 0.0, start=240)            # fan off, room quiet
+        self.assertTrue(feed(d, 5, 20, 0.3, start=245)[-1])
+
+    def test_a_quiet_minute_lets_it_notice_weaker_walking(self):
+        d = w.MotionDetector()
+        feed(d, 61, 50, 0.0)
+        self.assertLess(d.state(61)["trigger"], 0.08)
+        self.assertGreater(np.mean(feed(d, 30, 50, 0.13, start=61)[150:]), 0.95)
+
+    def test_slow_changes_count_as_movement(self):
+        rng, d, flags = np.random.default_rng(5), w.MotionDetector(), []
+        phase = np.linspace(0, 6, 52)
+        for k in range(100 * 50):
+            t, sway = k / 50, 0.08 if k >= 70 * 50 else 0.0      # one sway every 4 s
+            d.push(t, 20 * (1 + sway * np.sin(2 * np.pi * t / 4 + phase) + 0.05 * rng.standard_normal(52)))
+            flags.append(d.evaluate(t)["moving"])
+        self.assertLess(np.mean(flags[60 * 50:70 * 50]), 0.01)
+        self.assertGreater(np.mean(flags[75 * 50:]), 0.95)
+
+    def test_movement_in_the_first_minute_keeps_the_fixed_trigger(self):
+        d = w.MotionDetector()
+        flags = feed(d, 61, 50, 0.3)
+        self.assertTrue(all(flags[200:]))
+        self.assertEqual(d.state(61)["trigger"], w.MOVE_ON)
+
+    def test_a_learned_room_stays_quiet(self):
+        d = w.MotionDetector()
+        feed(d, 61, 50, 0.0)
+        self.assertLess(np.mean(feed(d, 300, 50, 0.0, start=61, seed=2)), 0.01)
+
+    def test_too_few_packets_make_no_claim(self):
+        d = w.MotionDetector()
+        self.assertFalse(any(feed(d, 30, 5, 0.4)))
+        self.assertIsNone(d.state(29.8)["movement"])
+
+
 class ParsingTests(unittest.TestCase):
     def test_esp_csi_line(self):
         values = ",".join(str(v) for v in [3, 4] * 26 + [0, 0] * 6)
