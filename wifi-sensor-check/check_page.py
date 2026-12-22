@@ -120,6 +120,35 @@ def main(executable):
             assert not network and not errors, (network, errors)
             page.close()
         browser.close()
+
+        # the 3D: it draws, it comes apart, the room follows the recording, and without WebGL the words stay
+        for gl in (True, False):
+            browser = p.chromium.launch(executable_path=executable, args=["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] if gl else ["--disable-gpu", "--disable-3d-apis"])
+            page, errors = browser.new_page(viewport={"width": 1000, "height": 640}, offline=True), []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(PAGE)
+            expect(page.locator("#facts")).to_contain_text("walks noticed")
+            if gl:
+                page.wait_for_timeout(1500)
+                whole = page.screenshot(timeout=90000)
+                page.evaluate("document.documentElement.style.scrollBehavior = 'auto'; scrollTo(0, (document.getElementById('apart').offsetHeight - innerHeight) * .55)")
+                expect(page.locator(".cap.on h2")).to_have_text("The radio needs packets", timeout=30000)
+                expect(page.locator(".tag.on")).to_have_text("Radio shield")
+                assert page.screenshot(timeout=90000) != whole
+                page.evaluate("document.getElementById('look').scrollIntoView()")
+                expect(page.locator("#play")).to_have_text("Pause", timeout=60000)   # plays itself once
+                page.locator("#play").click()
+                expect(page.locator("#play")).to_have_text("Play")
+                assert not page.evaluate("document.documentElement.classList.contains('flat')")
+            else:
+                assert page.evaluate("document.documentElement.classList.contains('flat')")
+                expect(page.locator(".cap h2").first).to_be_visible()
+                expect(page.locator("#room")).to_be_hidden()
+                page.locator("#play").click()
+                expect(page.locator("#play")).to_have_text("Pause")
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "page scrolls sideways"
+            assert not errors, errors
+            browser.close()
     print("Page check passed")
 
 

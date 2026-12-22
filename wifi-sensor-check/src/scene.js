@@ -1,0 +1,167 @@
+// The two 3D scenes: a sensor that comes apart, and a room that replays a recording.
+import {
+  ACESFilmicToneMapping, BoxGeometry, CanvasTexture, CapsuleGeometry, CircleGeometry, Color, CylinderGeometry, DirectionalLight, DynamicDrawUsage,
+  ExtrudeGeometry, Group, HemisphereLight, InstancedMesh, MathUtils, Matrix4, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, PCFShadowMap,
+  PMREMGenerator, Path, PerspectiveCamera, PlaneGeometry, RingGeometry, Scene, Shape, SphereGeometry, SRGBColorSpace, TorusGeometry, Vector3, WebGLRenderer, CatmullRomCurve3,
+} from 'three';
+import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
+import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js';
+
+const {clamp, lerp, smoothstep} = MathUtils;
+const ease = (p, a, b) => { const x = clamp((p - a) / (b - a), 0, 1); return x < .5 ? 4 * x ** 3 : 1 - (-2 * x + 2) ** 3 / 2; };
+
+function stage(canvas, fov, exposure) {
+  const renderer = new WebGLRenderer({canvas, antialias: true, alpha: true, powerPreference: 'low-power'});
+  renderer.toneMapping = ACESFilmicToneMapping; renderer.toneMappingExposure = exposure;
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = PCFShadowMap;
+  const scene = new Scene(), pm = new PMREMGenerator(renderer), camera = new PerspectiveCamera(fov, 1, .1, 60);
+  scene.environment = pm.fromScene(new RoomEnvironment(), .04).texture; pm.dispose();
+  let w = 0, h = 0;
+  const fit = () => {
+    const a = canvas.clientWidth, b = canvas.clientHeight; if (!a || !b) return false;
+    if (a !== w || b !== h) { w = a; h = b; renderer.setPixelRatio(Math.min(devicePixelRatio || 1, a < 700 ? 1.75 : 2)); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+    return true;
+  };
+  return {renderer, scene, camera, fit, size: () => [w, h]};
+}
+const sun = (scene, x, y, z, power, reach, map = 1024) => {
+  const l = new DirectionalLight('#fff4e6', power); l.position.set(x, y, z); l.castShadow = true; l.shadow.mapSize.set(map, map); l.shadow.radius = 5; l.shadow.normalBias = .02;
+  Object.assign(l.shadow.camera, {left: -reach, right: reach, top: reach, bottom: -reach, near: .5, far: 30}); scene.add(l); return l;
+};
+const std = (color, roughness = .5, metalness = 0, more = {}) => new MeshStandardMaterial({color, roughness, metalness, ...more});
+function solid(geometry, material, x = 0, y = 0, z = 0, parent) { const m = new Mesh(geometry, material); m.position.set(x, y, z); m.castShadow = m.receiveShadow = true; parent?.add(m); return m; }
+function rounded(half, r, into = new Shape()) {
+  const k = half - r; into.moveTo(-k, -half); into.lineTo(k, -half); into.absarc(k, -k, r, -Math.PI / 2, 0); into.lineTo(half, k); into.absarc(k, k, r, 0, Math.PI / 2);
+  into.lineTo(-k, half); into.absarc(-k, k, r, Math.PI / 2, Math.PI); into.lineTo(-half, -k); into.absarc(-k, -k, r, Math.PI, Math.PI * 1.5); return into;
+}
+const hole = (shape, x, y, r) => shape.holes.push(new Path().absarc(x, y, r, 0, Math.PI * 2, true));
+const slab = (shape, depth, bevel = .02, segments = 3) => new ExtrudeGeometry(shape, {depth, bevelEnabled: bevel > 0, bevelSize: bevel, bevelThickness: bevel, bevelSegments: segments, curveSegments: 20});
+
+// ---- the sensor ------------------------------------------------------------
+/** Copper lines and pads for the board, drawn once. */
+function boardArt() {
+  const c = document.createElement('canvas'); c.width = c.height = 1024; const g = c.getContext('2d');
+  g.fillStyle = '#12356b'; g.fillRect(0, 0, 1024, 1024); g.strokeStyle = '#2b5ea3'; g.lineWidth = 5; g.lineJoin = 'round';
+  let s = 7; const r = () => (s = s * 16807 % 2147483647) / 2147483647;
+  for (let i = 0; i < 74; i++) {
+    let x = 60 + Math.round(r() * 30) * 30, y = 60 + Math.round(r() * 30) * 30; g.beginPath(); g.moveTo(x, y);
+    for (let k = 0; k < 4; k++) { const d = 30 + r() * 130, q = Math.floor(r() * 4) * 2 + (k % 2), a = q * Math.PI / 4; x += Math.cos(a) * d; y += Math.sin(a) * d; g.lineTo(x, y); }
+    g.stroke(); g.fillStyle = '#d9a562'; g.beginPath(); g.arc(x, y, 7, 0, 7); g.fill();
+  }
+  g.fillStyle = '#d9a562'; for (let i = 0; i < 12; i++) g.fillRect(250 + i * 45, 962, 26, 40);
+  const t = new CanvasTexture(c); t.colorSpace = SRGBColorSpace; t.anisotropy = 8; t.repeat.set(1 / 2, 1 / 2); t.offset.set(.5, .5); return t;
+}
+
+export function device(canvas) {
+  const {renderer, scene, camera, fit, size} = stage(canvas, 26, 1.05);
+  sun(scene, -4, 7, 7, 2.3, 5, 2048); const rim = new DirectionalLight('#7fe0e6', 1.6); rim.position.set(6, 1, -5); scene.add(rim);
+  const tilt = new Group(), body = new Group(); tilt.add(body); scene.add(tilt);
+  const shell = new MeshPhysicalMaterial({color: '#f4f6f3', roughness: .42, clearcoat: .35, clearcoatRoughness: .4}), steel = std('#c9d0d2', .28, 1), copper = std('#e08a55', .3, 1), chip = std('#15191c', .55), gold = std('#e2b46c', .32, 1), seal = std('#ff6a48', .75);
+  const parts = {}, part = (name, home, away, order) => { const g = new Group(); g.userData = {home, away, order}; g.position.z = home; body.add(g); return parts[name] = g; };
+
+  const cover = part('cover', .1, 3.25, 0), face = rounded(1.13, .36);
+  face.holes.push(new Path().absarc(0, 0, .56, 0, Math.PI * 2, true)); solid(slab(face, .06, .045, 5), shell, 0, 0, .17, cover);
+  { const cap = new Shape().absarc(0, 0, .425, 0, Math.PI * 2); for (let a = 0; a < 3; a++) for (let i = 0; i < 6 + a * 6; i++) { const q = i / (6 + a * 6) * Math.PI * 2, d = .1 + a * .1; hole(cap, Math.cos(q) * d, Math.sin(q) * d, .02); } solid(slab(cap, .05, .02), shell, 0, 0, .16, cover); }
+  { const wall = rounded(1.17, .4); wall.holes.push(rounded(1.08, .32, new Path())); solid(slab(wall, .32, .008), shell, 0, 0, -.14, cover); }
+
+  const ring = part('ring', .16, 2.4, 1), glow = new MeshStandardMaterial({color: '#3fcf9f', emissive: '#2fd49c', emissiveIntensity: 1, roughness: .4});
+  { const s = new Shape().absarc(0, 0, .555, 0, Math.PI * 2); hole(s, 0, 0, .455); solid(slab(s, .1, .004), glow, 0, 0, 0, ring); const base = new Shape().absarc(0, 0, .66, 0, Math.PI * 2); hole(base, 0, 0, .46); solid(slab(base, .02, .004), std('#dfe7e6', .5), 0, 0, -.03, ring); }
+
+  const antenna = part('antenna', .09, 1.6, 2);
+  solid(slab(rounded(.98, .26), .012, .004), new MeshPhysicalMaterial({color: '#f0b878', roughness: .35, transparent: true, opacity: .5, side: 2}), 0, 0, 0, antenna);
+  { const bar = (x, y, w, h) => solid(new BoxGeometry(w, h, .022), copper, x, y, .024, antenna), n = 9, top = .74; for (const side of [-1, 1]) for (let i = 0; i < n; i++) { const y = top - i * .185; bar(side * .47, y, .62, .055); if (i < n - 1) bar(side * (i % 2 ? .1875 : .7525) , y - .0925, .055, .24); } bar(0, .74, .4, .055); bar(0, -.74, .4, .055); solid(new CylinderGeometry(.07, .07, .05, 24).rotateX(Math.PI / 2), gold, 0, -.74, .03, antenna); }
+
+  const can = part('can', .015, .85, 3);
+  { const lid = rounded(.36, .05); for (let i = -2; i <= 2; i++) for (let k = -2; k <= 2; k++) hole(lid, i * .11, k * .11, .024); solid(slab(lid, .012, .008), steel, -.36, .3, .055, can); const side = rounded(.365, .055); side.holes.push(rounded(.345, .04, new Path())); solid(slab(side, .1, .002), steel, -.36, .3, -.05, can); }
+
+  const board = part('board', -.08, .02, 9);
+  { const s = rounded(1, .27); for (const x of [-1, 1]) for (const y of [-1, 1]) hole(s, x * .82, y * .82, .065); const art = boardArt(); solid(slab(s, .045, .004), [std('#fff', .42, .1, {map: art}), std('#0d2850', .6)], 0, 0, 0, board);
+    for (const x of [-1, 1]) for (const y of [-1, 1]) { const r = solid(new RingGeometry(.066, .105, 28), gold, x * .82, y * .82, .051, board); r.castShadow = false; }
+    const pack = (x, y, w, h, d = .05, m = chip) => solid(new RoundedBoxGeometry(w, h, d, 2, .012), m, x, y, .05 + d / 2, board);
+    pack(-.36, .3, .4, .4); pack(.4, .24, .5, .5, .06); pack(-.1, -.45, .3, .22, .045); pack(.62, -.4, .2, .3, .09, steel); pack(0, -.93, .34, .22, .12, steel); pack(-.62, -.42, .22, .14, .07, steel);
+    for (const [cx, cy, half, n] of [[-.36, .3, .2, 9], [.4, .24, .25, 11]]) for (let q = 0; q < 4; q++) for (let i = 0; i < n; i++) { const u = (i / (n - 1) - .5) * half * 1.7, v = half + .025, [x, y] = [[u, v], [v, u], [u, -v], [-v, u]][q]; const pin = solid(new BoxGeometry(q % 2 ? .06 : .018, q % 2 ? .018 : .06, .014), gold, cx + x, cy + y, .058, board); pin.castShadow = false; }
+    const dot = solid(new CircleGeometry(.02, 16), std('#7f8b90'), .22, .42, .112, board); dot.castShadow = false;
+    const tan = std('#b98a5a', .6), white = std('#e8ecea', .5); for (let i = 0; i < 26; i++) { const x = -.85 + (i * 37 % 100) / 100 * 1.7, y = [-.68, -.22, .66, -.6][i % 4] + (i * 13 % 7) * .016; if (Math.abs(x) < .24 && y < -.3 || x > .48 && y < -.18) continue; pack(x, y, .07, .04, .035, i % 3 ? tan : white); } }
+
+  const gasket = part('gasket', -.12, -.85, 8);
+  { const s = rounded(1.06, .31); s.holes.push(rounded(.985, .25, new Path())); solid(slab(s, .04, .012), seal, 0, 0, 0, gasket); }
+  const back = part('back', -.24, -1.7, 7);
+  { solid(slab(rounded(1.13, .37), .05, .03), shell, 0, 0, -.02, back); const lip = rounded(1.05, .3); lip.holes.push(rounded(1, .27, new Path())); solid(slab(lip, .09, .004), shell, 0, 0, .05, back); for (const x of [-1, 1]) for (const y of [-1, 1]) solid(new CylinderGeometry(.1, .11, .12, 24).rotateX(Math.PI / 2), shell, x * .82, y * .82, .1, back); for (let i = -3; i <= 3; i++) solid(new RoundedBoxGeometry(1, .05, .02, 1, .008), std('#cfd8d8', .6), 0, i * .13, .068, back); }
+  const screws = part('screws', -.33, -2.7, 6);
+  for (const x of [-1, 1]) for (const y of [-1, 1]) { const g = new Group(); g.position.set(x * .82, y * .82, 0); solid(new CylinderGeometry(.085, .075, .05, 6).rotateX(Math.PI / 2), steel, 0, 0, 0, g); solid(new CylinderGeometry(.04, .034, .36, 16).rotateX(Math.PI / 2), steel, 0, 0, .19, g); for (let k = 0; k < 7; k++) solid(new TorusGeometry(.042, .009, 6, 18), steel, 0, 0, .1 + k * .038, g); screws.add(g); }
+
+  const anchors = {cover: [0, 1.17, .1], ring: [0, -.62, 0], antenna: [0, .98, 0], can: [-.36, .68, .06], board: [0, -1, 0], gasket: [0, 1.06, 0], back: [0, -1.13, 0], screws: [.82, .9, 0]}, v = new Vector3();
+  const focus = [0, 1.6, .85, .02, 0], lift = {antenna: [1, .3], can: [2, 1.45], board: [3, .3]};
+  for (const [n, l] of Object.entries(lift)) parts[n].userData.lift = l;
+  let turn = 0;
+  /** p 0-1 is the whole scroll; sway is a slow idle angle; look is the pointer. Returns where each label goes. */
+  function draw({open, step, close, sway = 0, look = [0, 0], shift = [0, 0], zoom = 1}) {
+    if (!fit()) return null; const [w, h] = size(), wide = w > 820;
+    for (const g of Object.values(parts)) { const {home, away, order} = g.userData, k = Math.min(ease(open, order * .035, .62 + order * .035), 1 - ease(close, (9 - order) * .03, .7 + (9 - order) * .03)); g.position.z = lerp(home, away, k); if (g.userData.lift) { const [at, by] = g.userData.lift; g.position.y = by * k * smoothstep(step, at - .2, at + .15) * (1 - smoothstep(step, at + .8, at + 1.15)); } if (g === screws) for (const s of g.children) s.rotation.z = k * 9; }
+    const k = Math.min(ease(open, 0, 1), 1 - ease(close, 0, 1)); turn = lerp(-.52, -1.02, k);
+    tilt.rotation.set(lerp(.2, .36, k) + look[1] * .16, turn + sway + look[0] * .3, lerp(.05, .1, k));
+    const i = clamp(Math.floor(step), 0, 3), along = lerp(focus[i], focus[i + 1], smoothstep(step - i, .72, 1)) * k * .3; body.position.z = -along;
+    const near = wide ? lerp(9.2, 14.4, k) : lerp(12.5, 22, k); camera.position.set(0, 0, near / zoom / Math.min(1, wide ? Math.max(.72, camera.aspect / 1.6) : camera.aspect / .52)); camera.setViewOffset(w, h, -shift[0] * w, -shift[1] * h, w, h);
+    glow.emissiveIntensity = lerp(1, .45, k); renderer.render(scene, camera);
+    const out = {}; for (const [name, a] of Object.entries(anchors)) { v.set(...a).applyMatrix4(parts[name].matrixWorld).project(camera); out[name] = [(v.x + 1) / 2 * w, (1 - v.y) / 2 * h]; } return out;
+  }
+  return {draw};
+}
+
+// ---- the room --------------------------------------------------------------
+export function room(canvas) {
+  const {renderer, scene, camera, fit, size} = stage(canvas, 24, 1);
+  scene.environmentIntensity = .55; scene.add(new HemisphereLight('#ffffff', '#b9c9c6', .7)); sun(scene, 5, 9, 4, 2.4, 6, 2048);
+  const paint = std('#eef2ee', .9), wood = std('#c99a6b', .7), pale = std('#e2c8a4', .65), cloth = std('#ff6a48', .9), leaf = std('#1c7a5c', .8), white = new MeshPhysicalMaterial({color: '#f8faf8', roughness: .4, clearcoat: .3}), ink = std('#0f4a57', .7), skin = std('#f0b48c', .7), metal = std('#5b6b70', .4, .8), rug = std('#8fc7bd', .95);
+  const items = [], piece = (from, order) => { const g = new Group(); g.userData = {from, order}; scene.add(g); items.push(g); return g; };
+  const box = (w, h, d, m, x, y, z, p, r = .03) => solid(new RoundedBoxGeometry(w, h, d, 3, Math.min(r, w / 2.01, h / 2.01, d / 2.01)), m, x, y, z, p);
+
+  const floor = piece([0, -3, 0], 0); box(6.3, .18, 5.3, std('#d3dcda', .9), 0, -.11, 0, floor); for (let i = 0; i < 14; i++) box(6, .03, .345, i % 3 ? pale : std('#dabd96', .65), 0, 0, -2.4 + i * .37, floor, .008);
+  const left = piece([-4, 0, 0], 1); box(.12, 2.6, 5.2, paint, -3.07, 1.3, 0, left, .02); box(.05, .12, 5, white, -2.99, .08, 0, left, .01);
+  const rear = piece([0, 0, -4], 2); box(6.26, 2.6, .12, paint, 0, 1.3, -2.57, rear, .02); box(6, .12, .05, white, 0, .08, -2.49, rear, .01);
+  { const x = .9; box(1.7, 1.25, .06, white, x, 1.6, -2.5, rear); for (const s of [-1, 1]) solid(new PlaneGeometry(.72, 1.08), new MeshStandardMaterial({color: '#bfe6ee', emissive: '#a9dbe6', emissiveIntensity: .45, roughness: .2}), x + s * .39, 1.6, -2.465, rear).castShadow = false; }
+  { const door = piece([-4, 0, 0], 3); box(.06, 2.05, .92, pale, -3, 1.03, 1.5, door); solid(new SphereGeometry(.045, 16, 12), metal, -2.94, 1, 1.86, door); }
+  { const r = piece([0, 3, 0], 4), m = solid(new CylinderGeometry(1.25, 1.25, .025, 64), rug, .1, .028, .25, r); m.scale.z = .78; }
+  const sofa = piece([3, 1, 0], 5); { box(.95, .3, 2.1, cloth, 2.35, .28, -.75, sofa, .1); box(.28, .72, 2.1, cloth, 2.8, .52, -.75, sofa, .12); for (const s of [-1, 1]) box(.95, .46, .22, cloth, 2.35, .42, -.75 + s * 1.05, sofa, .1); for (const s of [-1, 1]) box(.66, .14, .88, std('#ff8468', .9), 2.28, .48, -.75 + s * .46, sofa, .06); }
+  { const t = piece([0, 3, 0], 6); solid(new CylinderGeometry(.42, .42, .05, 48), wood, .35, .4, .1, t); for (let i = 0; i < 3; i++) { const a = i * 2.1; solid(new CylinderGeometry(.022, .016, .4, 12), wood, .35 + Math.cos(a) * .28, .2, .1 + Math.sin(a) * .28, t); } solid(new CylinderGeometry(.05, .042, .1, 20), white, .45, .475, .02, t); }
+  const shelf = piece([0, 3, 0], 7); { box(1.25, .66, .4, wood, -2, .38, -2.24, shelf); for (const s of [-1, 1]) box(.58, .54, .03, pale, -2 + s * .3, .38, -2.03, shelf, .01); box(.46, .09, .28, white, -2.1, .77, -2.24, shelf, .04); for (const s of [-1, 0, 1]) solid(new CylinderGeometry(.014, .014, .36, 10), white, -2.1 + s * .17, .97, -2.34, shelf); solid(new CylinderGeometry(.09, .07, .16, 20), cloth, -1.6, .79, -2.24, shelf); for (let i = 0; i < 7; i++) { const l = solid(new SphereGeometry(.09, 12, 10), leaf, -1.6 + Math.cos(i * 2.4) * .08, .95 + i * .025, -2.24 + Math.sin(i * 2.4) * .08, shelf); l.scale.set(.7, 1.5, .7); } }
+  { const l = piece([0, 3, 0], 8); solid(new CylinderGeometry(.17, .19, .03, 32), metal, 2.55, .03, -2.1, l); solid(new CylinderGeometry(.014, .014, 1.45, 10), metal, 2.55, .75, -2.1, l); solid(new CylinderGeometry(.15, .26, .3, 36), new MeshStandardMaterial({color: '#fff3dc', emissive: '#ffd9a0', emissiveIntensity: .5}), 2.55, 1.5, -2.1, l); }
+  const lamp = new MeshStandardMaterial({color: '#dfe7e6', emissive: '#12805c', emissiveIntensity: 0}), mount = piece([-3, 0, 0], 9), sensorAt = new Vector3(-2.93, 1.5, .35);
+  { box(.09, .3, .3, white, -2.96, 1.5, .35, mount, .06); const t = solid(new TorusGeometry(.085, .014, 10, 36).rotateY(Math.PI / 2), lamp, -2.912, 1.5, .35, mount); t.castShadow = false; }
+  const halo = new Mesh(new RingGeometry(.9, 1, 48).rotateY(Math.PI / 2), new MeshBasicMaterial({transparent: true, opacity: 0, side: 2, depthWrite: false})); halo.position.copy(sensorAt); halo.position.x += .03; scene.add(halo);
+
+  // Wi-Fi: beads that run from the router to the sensor, some by way of a wall or the sofa
+  const from = new Vector3(-2.1, 1.12, -2.3), paths = [[[-2.2, 1.45, -1]], [[0, 1.25, -2.42]], [[2.6, 1.05, -.9], [.2, 1.2, .6]], [[1.4, .5, 1.6]], [[-.6, 2.3, .2]]].map(mid => new CatmullRomCurve3([from, ...mid.map(m => new Vector3(...m)), sensorAt], false, 'centripetal')), each = 46;
+  const lengths = paths.map(p => p.getLength()), beads = new InstancedMesh(new SphereGeometry(.021, 10, 8), new MeshBasicMaterial(), paths.length * each); beads.instanceMatrix.setUsage(DynamicDrawUsage); beads.frustumCulled = false; scene.add(beads);
+
+  // the person
+  const person = new Group(), limbs = {}; scene.add(person);
+  { solid(new SphereGeometry(.125, 28, 22), skin, 0, 1.6, 0, person); solid(new SphereGeometry(.132, 28, 14, 0, 7, 0, 1.5), ink, 0, 1.615, -.012, person); const trunk = solid(new CapsuleGeometry(.165, .36, 8, 24), std('#f4f6f3', .85), 0, 1.16, 0, person); trunk.scale.z = .72;
+    const joint = (name, x, y, r, a, b, m, m2) => { const top = new Group(), low = new Group(); top.position.set(x, y, 0); solid(new CapsuleGeometry(r, a - r, 6, 16), m, 0, -a / 2, 0, top); low.position.y = -a; solid(new CapsuleGeometry(r * .86, b - r, 6, 16), m2, 0, -b / 2, 0, low); top.add(low); person.add(top); limbs[name] = [top, low]; if (name[0] === 'l') solid(new RoundedBoxGeometry(.1, .07, .23, 2, .03), white, 0, -b - .015, .05, low); };
+    joint('l1', -.09, .87, .075, .4, .4, ink, ink); joint('l2', .09, .87, .075, .4, .4, ink, ink); joint('a1', -.215, 1.36, .05, .28, .26, std('#f4f6f3', .85), skin); joint('a2', .215, 1.36, .05, .28, .26, std('#f4f6f3', .85), skin); }
+  const mark = new Mesh(new RingGeometry(.3, .4, 56).rotateX(-Math.PI / 2), new MeshBasicMaterial({transparent: true, opacity: .95, depthWrite: false})); scene.add(mark);
+  const track = new CatmullRomCurve3([[-2.2, 1.7], [-1.2, 1.95], [.6, 1.75], [1.75, 1.35], [1.35, .55], [1.2, -.7], [.7, -1.75], [-.6, -1.7], [-1.7, -1.2], [-1.35, .1], [-2.1, .9]].map(([x, z]) => new Vector3(x, .035, z)), true, 'centripetal');
+  const seat = new Vector3(2.18, .035, -.75), here = new Vector3(), next = new Vector3(), m4 = new Matrix4(), tint = new Color(), base = new Color(), hot = new Color();
+  let sit = 0, there = 0, facing = 0, reading = 0, first = true;
+  /** what: 'empty' | 'still' | 'walking' | ''. walked: seconds of walking so far. clock: wall time. */
+  function draw({built, what, walked, on, level, colors, clock, dt, calm, look = [0, 0]}) {
+    if (!fit()) return; const [w, h] = size(), snap = first || calm ? 1 : 1 - Math.exp(-dt * 7); first = false;
+    for (const g of items) { const {from: f, order} = g.userData, k = 1 - ease(built, order * .055, .42 + order * .055); g.position.set(f[0] * k, f[1] * k, f[2] * k); g.visible = k < .995; g.scale.setScalar(Math.max(.001, 1 - k * .25)); }
+    const settled = ease(built, .85, 1), inside = what === 'empty' ? 0 : 1; there = lerp(there, inside * settled, snap); sit = lerp(sit, what === 'still' ? 1 : 0, snap);
+    const u = (walked * .16 / track.getLength() + .12) % 1; track.getPointAt(u, next); const ahead = track.getTangentAt(u), aim = lerp(Math.atan2(ahead.x, ahead.z), -Math.PI / 2, sit); next.lerp(seat, sit);
+    here.copy(next); facing += Math.atan2(Math.sin(aim - facing), Math.cos(aim - facing)) * snap; person.position.copy(here); person.rotation.y = facing; person.scale.setScalar(Math.max(.001, there)); person.visible = there > .02; person.position.y -= sit * .32;
+    const stride = what === 'walking' ? 1 : 0, swing = Math.sin(walked * .16 * 5.2) * .62 * stride * (1 - sit);
+    for (const [n, s] of [['l1', 1], ['l2', -1]]) { limbs[n][0].rotation.x = lerp(swing * s, -1.5, sit); limbs[n][1].rotation.x = lerp(Math.max(0, -swing * s) * 1.1 + .05, 1.5, sit); }
+    for (const [n, s] of [['a1', -1], ['a2', 1]]) { limbs[n][0].rotation.x = lerp(swing * s * .8, -.7, sit); limbs[n][1].rotation.x = -.35 - sit * .5; }
+    const verdict = what === 'walking' ? on ? colors.hit : colors.miss : on ? colors.false : null;
+    mark.position.set(here.x, .055, here.z); mark.visible = what === 'walking' && there > .5; mark.scale.setScalar(calm ? 1 : 1 + Math.sin(clock * 5) * .06); if (verdict) { mark.material.color.set(verdict); halo.material.color.set(verdict); }
+    lamp.emissive.set(on ? what === 'walking' ? colors.hit : colors.false : '#000'); lamp.emissiveIntensity = on ? 2.2 : 0; const beat = calm ? .35 : clock * .9 % 1; halo.visible = !!on && settled > .5; halo.scale.setScalar(.18 + beat * .45); halo.material.opacity = (1 - beat) * .9;
+    reading = lerp(reading, Math.min(level, 3), calm ? 1 : 1 - Math.exp(-dt * 9)); base.set(colors.wave); hot.set(colors.miss); let n = 0;
+    paths.forEach((p, i) => { for (let k = 0; k < each; k++, n++) {
+      const q = ((k / each + (calm ? 0 : clock * .55 / lengths[i])) % 1 + 1) % 1; p.getPointAt(q, next); const bell = Math.sin(q * Math.PI), shake = reading * .075 * bell; next.y += Math.sin(q * 38 + i * 2 + clock * 11) * shake; next.x += Math.cos(q * 31 + i + clock * 9) * shake * .6;
+      const s = settled * (.45 + bell * .75); m4.makeScale(s, s, s).setPosition(next); beads.setMatrixAt(n, m4); beads.setColorAt(n, tint.copy(base).lerp(hot, clamp(reading * bell * .5, 0, .8)));
+    } }); beads.instanceMatrix.needsUpdate = beads.instanceColor.needsUpdate = true;
+    const a = .72 + look[0] * .22 + (1 - settled) * .35, tall = w < 680, d = 17 / Math.min(1, camera.aspect / (tall ? 1.16 : 1.5)); if (tall) camera.setViewOffset(w, h, 0, -h * .13, w, h); else camera.clearViewOffset(); camera.position.set(Math.sin(a) * d * .87, d * .52 + look[1] * -1.2, Math.cos(a) * d * .87); camera.lookAt(0, .62, 0); renderer.render(scene, camera);
+  }
+  return {draw};
+}

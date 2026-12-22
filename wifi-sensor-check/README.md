@@ -27,6 +27,8 @@ It can't tell whether the truth column is right, or whether someone picked only 
 
 ## Working on it
 
-`node --test engine.test.mjs` tests the scoring. `python check_page.py /path/to/chrome` tests the page and needs Playwright. `make_samples.py` rebuilds the sample, which goes in the page's `samples` script tag.
+The parts live in `src/`. `npm ci && npm run build` puts them together as `index.html`, one file that works offline; don't edit that one by hand. `src/scene.js` draws the 3D sensor and room with three.js. Without WebGL the page shows words and charts instead, and with reduced motion nothing moves by itself.
+
+`npm test` tests the scoring. `python check_page.py /path/to/chrome` tests the page and needs Playwright. `make_samples.py` rebuilds the sample, which the build puts in the page.
 
 The sample is Signal Room's own detector on recordings by [Hari Prasad Sampatirao](https://zenodo.org/records/24669078) and [Warley Fernandes Xavier](https://zenodo.org/records/23960575), both CC BY 4.0.
