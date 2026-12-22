@@ -115,5 +115,46 @@ Weak and moderate coupling now reads low. At rho 0.5 in slow signals, sync avera
 - **Shared breath** reads 0.26, against 0.40 in the Tribunal: Signal Room's ±500 ms search and 4 s overlap hold about one breath, so chance is high for it.
 - **Tension's scale.** Signal Room's tension_index averages 0.75 on plain white-noise envelopes, right at the threshold, so a noisy sensor can sit there. Hysteresis stops the repeats, but it also means a real jitter onset during a noisy stretch may not fire. The Tribunal weights tension by activity; Signal Room doesn't, and this change leaves that definition alone.
 - **Cost.** A tick takes about 1.4 ms on average (3.9 ms at the 99th percentile), up from 1.1 ms (2.5 ms), well inside the 33 ms budget.
-- **Real hardware.** None of this has been measured on a real webcam, microphone, ESP32 or laptop Wi-Fi adapter. Real sensor noise, auto-exposure and radio behaviour may sit differently against the chance table than these simulations do.
+- **Real hardware.** None of the sync results above have been measured on a real webcam, microphone, ESP32 or laptop Wi-Fi adapter. Real sensor noise, auto-exposure and radio behaviour may sit differently against the chance table than these simulations do.
 - **The offline demo page** (`Try Signal Room.html`) has its own small JavaScript engine for its three canned scenarios and still shows raw |r|.
+
+---
+
+# Real recordings, December 22
+
+From `python bench/real_recordings.py`, which documents the datasets, licences and scoring. No Vers3Dynamics hardware was involved.
+
+## Final test: Wallhack1.8k, scored once with settings already committed (`88ca10b`)
+
+LOS is direct view and NLOS is through a wall. New detector:
+
+| Recordings | Truth | Minutes | Time flagged as motion | Per-session range | Flag turned on |
+|---|---|---|---|---|---|
+| LOS | empty | 18.2 | 0.8% | 0-2% | 5 times, 16 per hour |
+| LOS | walking | 39.6 | 60.4% | 4-100% | 329 times, 498 per hour |
+| NLOS | empty | 18.1 | 0.0% | 0-0% | 0 times, 0 per hour |
+| NLOS | walking | 38.7 | 23.4% | 0-91% | 217 times, 337 per hour |
+
+Detector before this change, scored the same way:
+
+| Recordings | Truth | Minutes | Time flagged as motion | Per-session range | Flag turned on |
+|---|---|---|---|---|---|
+| LOS | empty | 18.2 | 0.0% | 0-0% | 0 times, 0 per hour |
+| LOS | walking | 39.6 | 26.4% | 0-100% | 39 times, 59 per hour |
+| NLOS | empty | 18.1 | 75.4% | 58-93% | 17 times, 56 per hour |
+| NLOS | walking | 38.7 | 87.0% | 0-100% | 5 times, 8 per hour |
+
+- **False alarms fell sharply.** The old detector called an empty room "motion" 75% of the time in the through-wall setup, so its 87% walking score there meant little.
+- **The new one misses a lot.** It catches 60% of walking in direct view and 23% through a wall.
+- **Why.** The trigger is a fixed level chosen on recordings from different hardware. Through the wall, walking often clearly rises above the empty room without reaching it. A trigger set from each room's own quiet minute should do better. That would be a new method, and needs a new dataset to test fairly; this one has now been used.
+- **The run stopped once** on a damaged packet partway through. The file reader was changed to skip such packets and the test was rerun in full; the detector was not touched.
+
+## Choosing the settings: Demosthenous recordings
+
+| Recordings | Truth | Before | After |
+|---|---|---|---|
+| 13 development sessions | walking | 66.9% | 79.2% |
+| | still | 21.5% | 10.1% |
+| | empty | 4.4% | 4.9% |
+
+The targets were 85% of walking on average, at least 50% in the worst session, and empty rooms flagged at most 5% of the time, with empty rooms taking priority. A trigger of 0.12 reached 86.4% and 54% but flagged empty rooms 5.6% of the time, so 0.14 was used; it misses both walking targets (79.2%, worst session 43%). Most of the empty-room time comes from bursts in two sessions (s01, s02) that are as strong as walking. The person may still have been moving; the labels can't settle it.

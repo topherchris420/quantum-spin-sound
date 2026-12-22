@@ -66,3 +66,4 @@ jobs:
       - run: python -m unittest discover -v
       - run: python -m pip install playwright==1.62.0
       - run: python check_offline_browser.py "$(command -v google-chrome)"
+      - run: python check_replay.py "$(command -v google-chrome)"
