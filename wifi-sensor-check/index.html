@@ -1,0 +1,580 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wi-Fi sensor check</title>
+<meta name="description" content="Test a Wi-Fi motion sensor in your browser: see every walk it caught or missed, every false alarm, and what the results don’t prove yet. Nothing is uploaded.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f1efe6,#171713);--ink:light-dark(#171713,#f1efe6);--soft:light-dark(#55564d,#b9b6a8);--line:light-dark(#b9b5a6,#4b4b43);--well:light-dark(#e6e3d8,#22221d);--hit:light-dark(#2f6f4f,#6cc296);--miss:light-dark(#b3402a,#f0826a);--false:light-dark(#8a5a00,#e9b44c);--still:light-dark(#8f8b7c,#7d7a6e)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 Arial,Helvetica,sans-serif;overflow-x:clip}
+.in{max-width:1180px;margin:auto;padding-inline:clamp(16px,4vw,48px)}
+h1,h2{font-weight:900;letter-spacing:-.035em;line-height:1.04;margin:0;text-wrap:balance}h1{font-size:clamp(36px,5.4vw,60px)}h2{font-size:clamp(27px,3.6vw,40px)}h3{margin:0;font-size:19px;line-height:1.3}
+p{margin:0;max-width:64ch}a{color:inherit}small,.small{font-size:15px;color:var(--soft)}
+button,.btn,input,textarea{font:inherit;color:inherit}
+.btn{display:inline-flex;align-items:center;min-height:46px;padding:9px 18px;background:var(--ink);color:var(--bg);border:2px solid var(--ink);border-radius:0;font-weight:bold;text-decoration:none;cursor:pointer}.btn.alt{background:none;color:var(--ink)}.btn:disabled{opacity:.45;cursor:default}
+.link{background:none;border:0;padding:8px 0;min-height:44px;text-decoration:underline;cursor:pointer}
+:focus-visible{outline:3px solid var(--miss);outline-offset:3px}[hidden]{display:none!important}
+.row{display:flex;gap:12px 18px;align-items:center;flex-wrap:wrap}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+<style>header{padding-block:18px;display:flex;justify-content:space-between;gap:6px 24px;flex-wrap:wrap;font-weight:bold}header span{font-weight:normal}
+.hero{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:28px 56px;padding-block:clamp(12px,3vw,34px) clamp(30px,4vw,48px);align-items:center}.hero p{font-size:19px;margin-top:18px}
+.drop{border:3px solid var(--ink);padding:clamp(18px,3vw,30px);display:grid;gap:14px;justify-items:start}.drop.over{background:var(--ink);color:var(--bg)}.drop.over .btn{border-color:var(--bg)}.drop p{font-size:17px;margin:0}
+@media(max-width:820px){.hero{grid-template-columns:minmax(0,1fr)}}</style>
+<header class="in"><div>Vers3Dynamics</div><span>Runs on your computer. Nothing is uploaded.</span></header>
+<main>
+<div class="in hero"><div><h1>See what your Wi-Fi motion sensor misses</h1>
+<p>Give it recordings from your sensor. It marks every walk caught, every walk missed and every false alarm, then tells you what the results don’t prove yet.</p></div>
+<div class="drop" id="drop"><h3>Drop your recordings here</h3>
+<p>One CSV file per recording, with three columns: the time, what was really happening, and what your sensor said.</p>
+<div class="row"><button class="btn" id="choose" type="button">Choose files</button><button class="link" id="example" type="button">Save an example file</button></div>
+<input type="file" id="files" multiple accept=".csv,.tsv,.txt,text/csv,text/plain" hidden>
+<p class="small">Your browser reads the files itself. This page is locked so it can’t send them anywhere.</p></div></div>
+
+<style>#problems{border:3px solid var(--miss);padding:16px 20px;margin-bottom:24px}#problems ul{margin:8px 0 0;padding-left:1.2em}
+#ask{border:3px solid var(--ink);padding:20px;margin-bottom:28px;display:grid;gap:12px}#ask input,.fields input,.fields textarea{background:var(--bg);border:2px solid var(--ink);border-radius:0;min-height:46px;padding:8px 12px;font-size:16px;width:100%}</style>
+<div class="in" aria-live="polite"><div id="problems" hidden></div>
+<form id="ask" hidden><h3>What trigger does your sensor use?</h3><p>Your files hold readings rather than yes-or-no answers. Set the trigger before you see any results, so this counts as a test.</p><div class="row"><label for="first">Motion when the reading is at least</label><input id="first" inputmode="decimal" style="max-width:150px" autocomplete="off"><button class="btn">Score it</button></div><p id="askwhy" class="small"></p></form></div>
+
+<style>.bench{background:var(--well);border-block:3px solid var(--ink);padding-block:clamp(26px,4vw,44px)}.title{display:flex;justify-content:space-between;gap:10px 30px;align-items:end;flex-wrap:wrap;margin-bottom:22px}.title p{margin-top:8px}
+.facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px 36px;margin-bottom:30px}.fact b{display:block;font-size:clamp(42px,6.4vw,76px);font-weight:900;letter-spacing:-.05em;line-height:1}.fact span{display:block;font-weight:bold;margin-top:4px}.fact small{display:block;margin-top:4px}
+@media(max-width:680px){.facts{grid-template-columns:minmax(0,1fr);gap:20px}}</style>
+<section class="bench" id="bench" aria-label="Results"><div class="in">
+<div class="title"><div><h2 id="what"></h2><p id="about"></p></div><button class="btn alt" id="back" type="button" hidden>Show the sample again</button></div>
+<div class="facts" id="facts"></div>
+<style>.wall{display:grid;gap:7px}.strip{display:grid;grid-template-columns:150px minmax(0,1fr) 118px;gap:14px;align-items:center;width:100%;text-align:left;background:none;border:0;padding:3px 0;cursor:pointer;font-size:15px;min-height:34px}.strip canvas{display:block;width:100%;height:30px;background:var(--bg)}.strip[aria-pressed=true] canvas{outline:3px solid var(--ink)}.strip[aria-pressed=true] .n{font-weight:bold}.strip .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.strip .r{text-align:right;font-variant-numeric:tabular-nums}
+@media(max-width:680px){.strip{grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;padding-block:6px}.strip canvas{grid-column:1/-1;grid-row:2}}
+.key{display:flex;gap:6px 22px;flex-wrap:wrap;font-size:15px;margin:0 0 14px}.key i{display:inline-block;width:24px;height:12px;margin-right:7px;vertical-align:-1px}.k1{background:var(--ink)}.k2{background:var(--hit)}.k3{background:repeating-linear-gradient(45deg,var(--miss) 0 3px,transparent 3px 6px)}.k4{background:var(--false)}.k5{background:linear-gradient(var(--still),var(--still)) center/100% 3px no-repeat}</style>
+<div class="key"><span><i class="k1"></i>Someone walking</span><span><i class="k5"></i>Someone sitting still</span><span><i class="k2"></i>Caught</span><span><i class="k3"></i>Missed</span><span><i class="k4"></i>Motion with nobody walking</span></div>
+<div class="wall" id="wall"></div><button class="link" id="more" type="button" hidden></button>
+<style>.look{margin-top:26px;background:var(--bg);border:3px solid var(--ink);padding:clamp(14px,2.4vw,24px)}#trace{display:block;width:100%;height:210px;margin-top:12px;touch-action:pan-y}.look input[type=range]{width:100%;accent-color:var(--ink);min-height:44px;margin:0}.say{display:flex;gap:4px 28px;flex-wrap:wrap;min-height:54px;align-items:baseline;margin-top:6px}.say b{font-size:22px;letter-spacing:-.02em}</style>
+<div class="look"><div class="row" style="justify-content:space-between"><h3 id="which"></h3><button class="btn" id="play" type="button">Play</button></div>
+<div class="say"><span id="clock"></span><span>Really: <b id="truth"></b></span><span>Sensor: <b id="said"></b></span><b id="call"></b></div>
+<canvas id="trace" role="img" aria-label="The chosen recording, enlarged"></canvas>
+<label class="small" for="seek">Move through the recording</label><input type="range" id="seek" min="0" max="1000" value="0"></div>
+</div></section>
+
+<style>.proof{padding-block:clamp(40px,6vw,76px);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:34px 60px}.proof ul{list-style:none;margin:18px 0 0;padding:0}.proof li{padding:13px 0;border-top:1px solid var(--line)}.proof div:last-child h2{color:var(--miss)}@media(max-width:760px){.proof{grid-template-columns:minmax(0,1fr)}}</style>
+<section class="in proof"><div><h2>What this shows</h2><ul id="can"></ul></div><div><h2>What you can’t say yet</h2><ul id="cannot"></ul></div></section>
+
+<style>.tune{background:var(--ink);color:var(--bg);padding-block:clamp(36px,5vw,64px)}.tune .in{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:28px 56px;align-items:center}.tune p{margin-top:14px}.tune input[type=range]{width:100%;accent-color:var(--bg);min-height:44px}.tune output{font-weight:bold;font-variant-numeric:tabular-nums}.tune .btn.alt{color:var(--bg);border-color:var(--bg)}.tune .set{display:grid;gap:4px;margin-top:20px}#curve{display:block;width:100%;height:280px}@media(max-width:820px){.tune .in{grid-template-columns:minmax(0,1fr)}}</style>
+<section class="tune" id="tune"><div class="in"><div><h2>What if the trigger were lower?</h2><p>A lower trigger catches more walking and raises more false alarms. Move it and everything above changes with it.</p>
+<div class="set"><label for="trigger">Trigger: <output id="tv" for="trigger"></output></label><input type="range" id="trigger" min="1" max="40" step="1"></div><p id="tnote" aria-live="polite"></p><p><button class="btn alt" id="reset" type="button">Back to the tested trigger</button></p></div>
+<svg id="curve" role="img" aria-label="Walking caught against time wrongly flagged, for each trigger"></svg></div></section>
+
+<style>.keep{padding-block:clamp(40px,6vw,76px);display:grid;gap:22px}.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 28px;max-width:900px}.fields label{display:grid;gap:6px;font-weight:bold;align-content:start}.fields .wide{grid-column:1/-1}@media(max-width:640px){.fields{grid-template-columns:minmax(0,1fr)}}code{font-family:ui-monospace,Consolas,monospace;font-size:.92em;overflow-wrap:anywhere}</style>
+<section class="in keep" id="report"><h2>Take the report with you</h2><p>One page that opens in any browser: the results, every recording, the settings, and what the evidence can’t support. It carries a check code made from your exact files and settings, so anyone who has the files can repeat the test and get the same code.</p>
+<div class="fields"><label>Sensor name and version<input id="sensor" autocomplete="off" maxlength="80"></label><label>Tested by<input id="tester" autocomplete="off" maxlength="80"></label>
+<label>Seconds to skip after each change<input id="after" inputmode="decimal" autocomplete="off"></label><label>Seconds to skip before each change<input id="before" inputmode="decimal" autocomplete="off"></label></div>
+<p class="small">People don’t start and stop exactly on cue, so the seconds around each change aren’t counted. Changing these after seeing results makes the run tuning, not a test.</p>
+<div class="row"><button class="btn" id="save" type="button">Save the report</button><span id="saved" role="status"></span></div><p class="small">Check code: <code id="code"></code></p></section>
+
+<style>.indy{border-top:3px solid var(--ink);padding-block:clamp(40px,6vw,76px);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:28px 60px}.indy ul{margin:14px 0 0;padding-left:1.2em;display:grid;gap:6px}.addr{font-weight:bold;overflow-wrap:anywhere}@media(max-width:760px){.indy{grid-template-columns:minmax(0,1fr)}}</style>
+<section class="in indy" id="independent"><div><h2>When you need someone else to say it</h2></div><div><p>A report you ran yourself is still your word. We’re planning independent tests: rules agreed before anyone sees a result, recordings you haven’t tuned on, and a report that keeps the weak spots in.</p>
+<p style="margin-top:14px">It isn’t open yet and has no price. If you’d use it, tell us:</p><ul><li>What you’re building, and on what hardware</li><li>Who asks you for proof</li><li>What an independent test would be worth to you</li></ul>
+<div class="row" style="margin-top:20px"><a class="btn" href="mailto:ciao_chris@proton.me?subject=Independent%20Wi-Fi%20sensor%20test&amp;body=What%20I%27m%20building%2C%20and%20the%20hardware%3A%0A%0AWho%20asks%20me%20for%20proof%3A%0A%0AWhat%20an%20independent%20test%20would%20be%20worth%20to%20me%3A%0A">Write to us</a><button class="btn alt" id="copy" type="button">Copy address</button><span class="addr" id="addr">ciao_chris@proton.me</span></div>
+<p class="small" style="margin-top:14px">Please don’t email recordings. Only record people who have agreed to it.</p></div></section>
+
+<style>.how{border-top:1px solid var(--line);padding-block:26px 10px}.how details{padding:12px 0;border-bottom:1px solid var(--line)}.how summary{cursor:pointer;font-weight:bold;min-height:28px}.how details>*:not(summary){margin-top:10px}.how pre{background:var(--well);padding:14px;overflow-x:auto;font:14px/1.5 ui-monospace,Consolas,monospace}footer{padding-block:20px 44px;font-size:14px;color:var(--soft)}footer p{max-width:90ch}</style>
+<section class="in how"><details><summary>What goes in a file</summary><pre>time,truth,sensor
+0,empty,0
+0.5,empty,0
+1,walking,0
+1.5,walking,1
+2,still,0</pre><p><b>time</b>: seconds, a clock time like 14:03:20, or a date and time. For milliseconds, name the column <code>time_ms</code>.</p><p><b>truth</b>: <code>empty</code>, <code>still</code> or <code>walking</code>. Leave it blank for seconds you don’t want scored.</p><p><b>sensor</b>: 1 for motion, 0 for none. If your sensor gives a reading instead, put that here, or add it as a fourth column called <code>score</code> to try other triggers.</p><p>Rows can be evenly spaced, or one row for each change.</p></details>
+<details><summary>How it’s scored</summary><p>Walking caught is the share of walking time with the sensor saying motion. A walk counts as noticed if the sensor says motion at any point in it. The delay leaves out walks that began with the sensor already on. A false alarm is each time the sensor comes on, or stays on, with nobody there.</p><p>Ranges are 95% ranges. For walking they come from redrawing whole recordings at random, which needs at least five. For false alarms they come from the exact Poisson range; with none seen, the upper limit is 3 divided by the hours tested. With a trigger, motion ends when the reading falls below 71% of it.</p></details>
+<details><summary>Where the sample comes from</summary><p>It’s our own open detector, Signal Room, scored on other people’s published recordings. Walks: <a href="https://zenodo.org/records/24669078">Hari Prasad Sampatirao’s EdgeSense recordings</a>, one person in one home. Empty rooms: <a href="https://zenodo.org/records/23960575">Warley Fernandes Xavier’s recordings</a> of a bedroom in Brazil. Both are CC BY 4.0; what you see is our detector’s output, not the recordings. The walking recordings also helped us find and fix a weakness in the detector, so they’re an example now, not a fair test of it.</p><p><a href="https://github.com/topherchris420/quantum-spin-sound">See the detector and this page’s code on GitHub</a></p></details></section>
+</main>
+<footer class="in"><p>Made by Vers3Dynamics. This tool measures recordings you give it. It isn’t a certification, and a good score doesn’t make a sensor safe to rely on for security or care.</p></footer>
+
+<script id="engine">
+'use strict';
+// Reads a recording, compares what the sensor said with what was happening, and
+// works out what that does and doesn't show. No page code here; see engine.test.mjs.
+const Engine = (() => {
+  const EMPTY = 0, STILL = 1, WALKING = 2, UNKNOWN = -1;
+  const OFF_RATIO = Math.SQRT1_2;       // with a trigger, the answer goes off below half its power
+  const words = list => new Set(list.split('|'));
+  const TRUTH = [
+    [EMPTY, words('empty|nobody|no one|noone|none|vacant|unoccupied|background|no person|no presence|absent|clear')],
+    [STILL, words('still|static|sitting|seated|standing|lying|idle|sleeping|stationary|occupied still|occupied static')],
+    [WALKING, words('walking|walk|moving|motion|movement|active|running|occupied moving')],
+    [UNKNOWN, words('|-|?|unknown|skip|ignore|transition|na|n/a|nan|null')]];
+  const ON = words('1|true|yes|on|motion|moving|movement|detected|occupied|active|alarm|present|walking');
+  const OFF = words('0|false|no|off|still|none|clear|idle|no motion|nomotion|empty|quiet|not detected|undetected|absent');
+  const COLUMNS = {
+    time: /^(t|time|timestamp|date|datetime|seconds?|secs?|ms|millis|(time|timestamp|t)( in)? (ms|s|secs?|seconds|millis|milliseconds))$/,
+    truth: /^(truth|ground truth|label|actual|activity|reality|class)$/,
+    sensor: /^(sensor|detected|detection|prediction|predicted|pred|motion|output|flag|answer|presence)$/,
+    score: /^(score|level|confidence|probability|prob|reading|strength)$/};
+  const clean = s => s.trim().replace(/^["']|["']$/g, '').trim();
+  const word = s => clean(s).toLowerCase().replace(/[_\s]+/g, ' ');
+  const number = s => /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(s) ? Number(s) : NaN;
+  const median = a => { const b = [...a].sort((x, y) => x - y), n = b.length; return n ? (b[(n - 1) >> 1] + b[n >> 1]) / 2 : NaN; };
+
+  function clock(s) {
+    const n = number(s);
+    if (!Number.isNaN(n)) return {v: n, kind: 'number'};
+    const m = s.match(/^(\d{1,2}):(\d{2})(?::(\d{2}(?:\.\d+)?))?$/);
+    if (m) return {v: m[1] * 3600 + m[2] * 60 + Number(m[3] || 0), kind: 'clock'};
+    const d = /\d{4}-\d{2}-\d{2}/.test(s) ? Date.parse(s.replace(' ', 'T')) : NaN;
+    return Number.isNaN(d) ? null : {v: d / 1000, kind: 'date'};
+  }
+
+  function parse(text, name) {
+    const fail = why => { throw new Error(`${name}: ${why}`); };
+    const lines = text.replace(/^\uFEFF/, '').split(/\r\n|\n|\r/).map((s, i) => [i + 1, s]).filter(([, s]) => s.trim() && !s.trim().startsWith('#'));
+    if (!lines.length) fail('the file is empty.');
+    const head = lines[0][1], split = [',', ';', '\t'].sort((a, b) => head.split(b).length - head.split(a).length)[0];
+    const first = head.split(split).map(clean);
+    let at = {time: 0, truth: 1, sensor: 2, score: 3}, unit = 1;
+    if (!clock(first[0])) {
+      const names = first.map(word);
+      at = Object.fromEntries(Object.entries(COLUMNS).map(([k, re]) => [k, names.findIndex(n => re.test(n))]));
+      const missing = ['time', 'truth'].filter(k => at[k] < 0);
+      if (at.sensor < 0 && at.score < 0) missing.push('sensor');
+      if (missing.length) fail(`I can't find a ${missing.join(' or ')} column. The columns are ${first.map(c => `“${c}”`).join(', ')}. Name them time, truth and sensor.`);
+      if (/\b(ms|millis|milliseconds)\b/.test(names[at.time])) unit = 1e-3;
+      lines.shift();
+    }
+    if (!lines.length) fail('there are no rows under the column names.');
+
+    const notes = [], rows = lines.map(([line, s]) => ({line, c: s.split(split).map(clean)}));
+    const cell = (r, k) => at[k] < 0 ? undefined : r.c[at[k]];
+    let day = 0, before = -Infinity, sorted = true;
+    let t = rows.map(r => {
+      const c = clock(cell(r, 'time') ?? '');
+      if (!c) fail(`line ${r.line}: “${cell(r, 'time') ?? ''}” isn't a time I can read. Use seconds, 14:03:20 or 2026-12-22T14:03:20.`);
+      if (c.kind === 'clock' && c.v + day < before - 43200) day += 86400;
+      const v = c.v + (c.kind === 'clock' ? day : 0);
+      if (v < before) sorted = false;
+      before = v;
+      return v;
+    });
+    if (unit === 1 && t[0] >= 1e11) unit = t[0] >= 1e14 ? 1e-6 : 1e-3;     // epoch milli- or microseconds
+
+    const truthCells = rows.map(r => word(cell(r, 'truth') ?? ''));
+    const digits = new Set(truthCells.filter(c => /^\d+$/.test(c)));
+    const zeroOne = digits.size && [...digits].every(c => c === '0' || c === '1');
+    if (zeroOne && digits.has('1')) notes.push('Truth is 0 and 1, so I read 0 as empty and 1 as walking.');
+    let truth = truthCells.map((c, i) => {
+      if (zeroOne && digits.has(c)) return c === '1' ? WALKING : EMPTY;
+      if (/^[012]$/.test(c)) return Number(c);
+      const hit = TRUTH.find(([, set]) => set.has(c));
+      return hit ? hit[0] : fail(`line ${rows[i].line}: I don't know the truth “${cell(rows[i], 'truth')}”. Use empty, still or walking, or leave it blank to skip those seconds.`);
+    });
+
+    const numbers = k => at[k] < 0 ? null : rows.map(r => number(cell(r, k) ?? ''));
+    let score = numbers('score'), sensor = null;
+    if (score && score.every(Number.isNaN)) score = null;
+    const readings = numbers('sensor');
+    if (readings && !score && readings.some(v => !Number.isNaN(v) && v !== 0 && v !== 1)) score = readings;
+    else if (readings && rows.some(r => cell(r, 'sensor') !== undefined)) {
+      let blank = 0;
+      sensor = rows.map((r, i) => {
+        const c = word(cell(r, 'sensor') ?? '');
+        if (ON.has(c)) return 1;
+        if (OFF.has(c)) return 0;
+        if (c === '') { blank++; truth[i] = UNKNOWN; return 0; }
+        return fail(`line ${r.line}: I don't know the sensor answer “${cell(r, 'sensor')}”. Use 1 for motion and 0 for no motion.`);
+      });
+      if (blank) notes.push(`The sensor gave no answer on ${blank} ${blank === 1 ? 'row' : 'rows'}. Those aren't scored.`);
+    }
+    if (!sensor && !score) fail('there is no sensor column to compare with the truth.');
+    if (score) score = score.map((v, i) => { if (Number.isNaN(v)) { truth[i] = UNKNOWN; return 0; } return v; });
+
+    if (!sorted) {
+      const order = t.map((_, i) => i).sort((a, b) => t[a] - t[b]), pick = a => a && order.map(i => a[i]);
+      [t, truth, sensor, score] = [t, truth, sensor, score].map(pick);
+      notes.push('The times were out of order, so I sorted them.');
+    }
+    const zero = t[0];
+    t = t.map(v => (v - zero) * unit);
+    const steps = t.slice(1).map((v, i) => v - t[i]).filter(d => d > 0), step = steps.length ? median(steps) : 1;
+    let different = 0;
+    for (let i = 1; i < t.length; i++) different += truth[i] !== truth[i - 1] || (sensor ? sensor[i] !== sensor[i - 1] : score[i] !== score[i - 1]);
+    const uneven = steps.some(d => d > 3 * step || d < step / 3);
+    const changes = !score && uneven && different >= (t.length - 1) / 2;
+    if (changes) notes.push('This looks like a list of changes, so each row lasts until the next one.');
+    else if (step > 30) notes.push(`Rows are ${Math.round(step)} s apart. If those are milliseconds, name the column time_ms.`);
+    const longest = changes ? Infinity : Math.max(5 * step, 1);
+    let gap = 0;
+    const hold = t.map((v, i) => {
+      const d = i + 1 < t.length ? t[i + 1] - v : changes ? 0 : step;
+      if (d <= longest) return d;
+      gap += d - step;
+      return step;
+    });
+    if (gap) notes.push(`${span(gap)} of the recording is missing. That time isn't scored.`);
+    return {name, t, hold, truth, sensor, score, step, changes, gap, notes, length: t.at(-1) + hold.at(-1)};
+  }
+
+  /** The sensor's own answers, or what they would be with this trigger. */
+  function answers(r, trigger) {
+    if (trigger == null || !r.score) {
+      if (!r.sensor) throw new Error(`${r.name}: this file holds readings, so it needs a trigger.`);
+      return r.sensor;
+    }
+    let on = false;
+    return r.score.map(v => Number(on = v >= (on ? trigger * OFF_RATIO : trigger)));
+  }
+
+  /** 95% range for a rate, from a count of events (exact Poisson). */
+  function poisson(k) {
+    if (k === 0) return [0, -Math.log(.05)];
+    if (k > 200) return [k - 1.96 * Math.sqrt(k), k + 1.96 * Math.sqrt(k)];
+    const below = (n, m) => { let term = Math.exp(-m), sum = 0; for (let i = 0; i <= n; i++) { sum += term; term *= m / (i + 1); } return sum; };
+    const solve = (f, lo, hi) => { for (let i = 0; i < 80; i++) { const mid = (lo + hi) / 2; f(mid) ? lo = mid : hi = mid; } return (lo + hi) / 2; };
+    return [solve(m => 1 - below(k - 1, m) < .025, 0, k), solve(m => below(k, m) > .025, k, 3 * k + 20)];
+  }
+  /** 95% range for a proportion (Wilson). */
+  function wilson(k, n) {
+    const z = 1.96, p = k / n, d = 1 + z * z / n, mid = p + z * z / (2 * n), w = z * Math.sqrt(p * (1 - p) / n + z * z / (4 * n * n));
+    return [Math.max(0, (mid - w) / d), Math.min(1, (mid + w) / d)];
+  }
+  /** 95% range for a share of time: redraw whole recordings, since time within one is not independent. */
+  function redraw(parts) {
+    if (parts.length < 5) return null;
+    let seed = 20261222;
+    const random = () => { seed = seed + 0x6D2B79F5 | 0; let x = Math.imul(seed ^ seed >>> 15, 1 | seed); x = x + Math.imul(x ^ x >>> 7, 61 | x) ^ x; return ((x ^ x >>> 14) >>> 0) / 4294967296; };
+    const out = [];
+    for (let k = 0; k < 2000; k++) {
+      let on = 0, all = 0;
+      for (let i = 0; i < parts.length; i++) { const p = parts[Math.floor(random() * parts.length)]; on += p[0]; all += p[1]; }
+      out.push(on / all);
+    }
+    out.sort((a, b) => a - b);
+    return [out[49], out[1949]];
+  }
+
+  function one(r, o) {
+    const on = answers(r, o.trigger), n = r.t.length;
+    const time = [[0, 0], [0, 0], [0, 0]], alarms = [0, 0, 0], walks = [];
+    for (let a = 0, b; a < n; a = b) {
+      for (b = a + 1; b < n && r.truth[b] === r.truth[a]; b++);
+      const k = r.truth[a], from = r.t[a], to = r.t[b - 1] + r.hold[b - 1];
+      if (k === UNKNOWN) continue;
+      const lo = a ? from + o.skipAfter : from, hi = b < n ? to - o.skipBefore : to;
+      let was = false;
+      for (let i = a; i < b; i++) {
+        const d = Math.min(r.t[i] + r.hold[i], hi) - Math.max(r.t[i], lo);
+        if (d <= 0) continue;
+        time[k][1] += d;
+        if (on[i]) time[k][0] += d;
+        if (on[i] && !was) alarms[k]++;
+        was = on[i];
+      }
+      if (k === WALKING) {
+        let i = a;
+        while (i < b && !on[i]) i++;
+        const already = i === a && a > 0 && !!on[a - 1];
+        walks.push({start: from, end: to, delay: i < b ? r.t[i] - from : null, already});
+      }
+    }
+    return {name: r.name, on, time, alarms, walks, length: r.length, gap: r.gap};
+  }
+
+  function score(recordings, options = {}) {
+    const o = {skipAfter: 2, skipBefore: 1, trigger: null, tuned: false, ...options};
+    const parts = recordings.map(r => one(r, o)), sum = f => parts.reduce((s, p) => s + f(p), 0);
+    const kind = k => {
+      const flagged = sum(p => p.time[k][0]), seconds = sum(p => p.time[k][1]), alarms = sum(p => p.alarms[k]), hours = seconds / 3600;
+      const [lo, hi] = poisson(alarms);
+      return {seconds, flagged, share: seconds ? flagged / seconds : null, alarms, recordings: parts.filter(p => p.time[k][1] > 0).length,
+        perHour: seconds ? alarms / hours : null, range: seconds ? [lo / hours, hi / hours] : null};
+    };
+    const empty = kind(EMPTY), still = kind(STILL), walking = kind(WALKING);
+    walking.range = redraw(parts.map(p => p.time[WALKING]).filter(p => p[1] > 0));
+    const all = parts.flatMap(p => p.walks), seen = all.filter(w => w.delay != null), timed = seen.filter(w => !w.already);
+    const walks = {total: all.length, noticed: seen.length, alreadyOn: seen.length - timed.length,
+      delay: timed.length ? median(timed.map(w => w.delay)) : null, range: all.length ? wilson(seen.length, all.length) : null};
+    const s = {options: o, parts, empty, still, walking, walks, gapSeconds: sum(p => p.gap), length: sum(p => p.length)};
+    return Object.assign(s, verdict(s));
+  }
+
+  const pct = v => v > 0 && v < .01 ? 'under 1%' : v < 1 && v > .99 ? 'over 99%' : `${Math.round(v * 100)}%`;
+  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  function span(s) {
+    if (s < 90) return plural(Math.round(s), 'second');
+    if (s < 5400) return plural(Math.round(s / 60), 'minute');
+    return `${(s / 3600).toFixed(1).replace(/\.0$/, '')} hours`;
+  }
+  const rate = perHour => { const d = perHour * 24; return d >= 48 ? `${perHour < 10 ? perHour.toFixed(1).replace(/\.0$/, '') : Math.round(perHour)} an hour` : `${d < 10 ? d.toFixed(1).replace(/\.0$/, '') : Math.round(d)} a day`; };
+
+  /** What these recordings support, and what they don't. */
+  function verdict({options, empty, still, walking, walks, parts}) {
+    const can = [], cannot = [], quiet = empty.seconds + still.seconds;
+    const quietShare = quiet ? (empty.flagged + still.flagged) / quiet : null;
+    const useless = walking.share != null && quietShare != null && quietShare >= walking.share / 2 && quietShare > .02;
+    if (options.tuned) cannot.push({id: 'tuned', text: `“We tested it.” The trigger was changed after seeing these results, so this is tuning. Lock the trigger, then test on new recordings.`});
+    if (useless) cannot.push({id: 'no-better', text: `“It detects walking.” It also said motion ${pct(quietShare)} of the time when nobody was walking, so catching ${pct(walking.share)} of walking means little.`});
+    if (walking.seconds && !useless) can.push({id: 'caught', text: `It caught ${pct(walking.share)} of walking time in these recordings.` + (walking.range ? ` For more recordings like these, expect ${pct(walking.range[0])} to ${pct(walking.range[1])}.` : '')});
+    if (walks.total && !useless) can.push({id: 'noticed', text: `It noticed ${walks.noticed} of ${plural(walks.total, 'walk')}` + (walks.delay == null ? '.' : `, half of them within ${walks.delay.toFixed(1)} seconds.`)});
+    if (empty.seconds) {
+      can.push({id: 'empty', text: empty.alarms ? `In ${span(empty.seconds)} of empty room it raised ${plural(empty.alarms, 'false alarm')}. The true rate is probably between ${rate(empty.range[0])} and ${rate(empty.range[1])}.`
+        : `It stayed quiet through ${span(empty.seconds)} of empty room. The true rate could still be as high as ${rate(empty.range[1])}.`});
+      if (empty.range[1] * 24 > 1) cannot.push({id: 'alarms', text: `“Less than one false alarm a day.” That takes about 72 hours of empty room with none. This is ${span(empty.seconds)}.`});
+    } else cannot.push({id: 'no-empty', text: '“It doesn’t raise false alarms.” None of these recordings has an empty room.'});
+    if (!walking.seconds) cannot.push({id: 'no-walking', text: '“It detects walking.” Nobody walks in these recordings.'});
+    else if (walking.recordings < 5) cannot.push({id: 'spread', text: `“It works reliably.” Walking appears in ${plural(walking.recordings, 'recording')}. It takes at least five to show how much results vary.`});
+    cannot.push({id: 'elsewhere', text: '“It works in any home.” These results cover the rooms, people and hardware in these recordings and nothing else.'});
+    return {can, cannot};
+  }
+
+  /** How the trade-off moves as the trigger does. */
+  function sweep(recordings, options, count = 40) {
+    const usable = recordings.filter(r => r.score);
+    if (!usable.length) return [];
+    const all = usable.flatMap(r => r.score).filter(v => v > 0).sort((a, b) => a - b);
+    if (!all.length) return [];
+    const top = all[Math.floor((all.length - 1) * .995)], out = [];
+    for (let i = 1; i <= count; i++) {
+      const trigger = top * i / count, s = {w: [0, 0], q: [0, 0]};
+      for (const r of usable) {
+        const p = one(r, {skipAfter: 2, skipBefore: 1, ...options, trigger});
+        for (const j of [0, 1]) { s.w[j] += p.time[WALKING][j]; s.q[j] += p.time[EMPTY][j] + p.time[STILL][j]; }
+      }
+      out.push({trigger, caught: s.w[1] ? s.w[0] / s.w[1] : 0, flagged: s.q[1] ? s.q[0] / s.q[1] : 0});
+    }
+    return out;
+  }
+  return {parse, score, sweep, answers, poisson, wilson, span, pct, rate, plural, median, EMPTY, STILL, WALKING, UNKNOWN};
+})();
+</script>
+<script id="samples" type="application/json">{"step":0.2,"top":4.0,"recordings":[{"name":"Home, walks 1","place":"home","truth":[2,78,-1,42,1,153,2,77,-1,43,1,153,2,77,-1,42,1,256,-1,42,1,128,-1,139],"on":[0,94,1,8,0,4,1,29,0,27,1,9,0,23,1,8,0,108,1,9,0,853,1,22,0,36],"score":"433343334489AABBAAAA987655544577789CDDDDDCBAAA999ABBBAAABBBAAABBABBBCEECBA99998AAABBBBAAAEFFFGGHGGGHHDBA9DOPQPPOONNNMLLKJGGFFFECEEDCDCCBBBCCCBBBBBBBBCCEEEEEEEEEFFGGGFDCCBBAAA9899AABBBBCCDDCCDEFGHHJJJIHDA89ABCBBBA9999887998888889ABDEFFEEEDCB988666799AAAAA999889999999876555523445677889AAAABBCDCBCCDDDCDDDDCCEEFFGFFGGEDCCAAA9AAA9BBCCCDDDEEDDCCCBBBA99998888999A9AAAABCCDCCCDDDDDDDCBBDDDDEDDDCCDEEFFFFFFECBA99CEEEEDBBABBBBCBBBCCDDDDDBBBBBBA86556665555444321000000022444444444444444554444444454555678888888765555555543334555555555667766554444455555543343344577999AAABBBBBAAAA99999AABBCDDDDDCDDDDDDDDDCCCDEEDDECCDCCCCCCDDCDC998789ABCDCCB9999887878888ABCDDDDDDCCBA998765667888899AAAA999ABBABBBBCCCCCCCBBAAA9987765443100000002222321022200000010112332233334433343344444444555555545444444122223334444444333455554345444545555543334446667788999999988776555544433356678999999ABCCCCBCCCBBBBBA8777764420010001110011000000000000000000010111001224556778899AAAAA988877664323456677778AAABBBBBAAABBDEFFFFEEDCBA999888899AABBBBBAAAA999998778AABBBBBBAA9A9A988999999999997788999998888877665433455555544444445554444322102444467778888AAABBBBBBBCDEEDCCCCBA99899889ABCCCCCCCCCBBABBB999889ABDEFFEEDCCBJKMPQQRQONNMNNNMLLJIGEA820035566778CEDEDDCBA98877789ABA975"},{"name":"Home, walks 2","place":"home","truth":[2,79,-1,42,1,153,2,77,-1,42,1,153,2,77,-1,43,1,255,-1,42,1,128,-1,139],"on":[0,24,1,64,0,10,1,15,0,41,1,14,0,129,1,18,0,265,1,19,0,13,1,26,0,1,1,16,0,292,1,22,0,164,1,19,0,12,1,15,0,51],"score":"1100013345789ABBBBAABCCFIMQRRSSSSSTTUTTQNIGEDDEFFFDCDGHGFGGGFFFGHHHGGFGGFEEEEEEDDEEDCCBBBBBBBCDDDFHIIIHIIIIIHFEDCBBBA99A99887766666655544456789AABEEEEEEEFGFFEEDECCCCCCBA877666555553333333221100001111111111000111122111111111111100111111122222222222222333333333221111101110000112234445557AABBBCCCCDDHIIJJJJJJKJJJJIFCCB9A9AAAAAABCCCCCCCCCBCCBBAAABCCCCEFFEFFFECBBBBBCA88888899AAA999A9AACDDDDDCCCCBBBAA977765544443333333333332110011111111111111111111222222221111122111111111100000001111011111122211222223332222122222233345666655555566666542222234555555555556666667889999ACCDDDDDCCDFFEEGHHHIJJKKLMKLKLFDCBBBBBCDDEEFFFFJQWXXXXVVUTTRRQPNHFEEEEEDC9DEEEFGGHJJIIIFDBBAAAAAA888877877777766544333322222222221211111111111110000000000000111111111111111101111101111122222333333322221111111111111110001112222233222221110001111111111111121111111111111111111111111111111111111111110000000011122222211111111112222222221100011111111000001111111100000234788999BCCBBDEEFHIJIIHFEEEFGHIIHGDCCCBAA999888877776654222222222222112222222322222222222333333333333333332222334455544433222334555555444433333344568ABBBBA9876666666654455566677889ABBBBBBBAA998ACBCCCEFFGGGIJJIGEEEEFFFFFFEDB88644689CFFGIIHHHIHHHHHGED953333333222222333222221122333333334444567667666666"},{"name":"Home, walks 3","place":"home","truth":[2,78,-1,42,1,153,2,77,-1,43,1,152,2,78,-1,43,1,255,-1,42,1,128,-1,139],"on":[0,36,1,14,0,55,1,9,0,475,1,75,0,453,1,37,0,76],"score":"000004567889BBBBBBAABACCCBBABBABDDDGGGGGGGHHHHGEEDBB8777888ADDDDDDDDDCDDDDDA9BCDDDEEDCBA99999988888868ADFGFFDDDCCCB9AB99A9BCBBABA8888776766666445555456555210342203320220435544333444444110100000000000002300243333320000000000035556566777777766666655444545554330223000000000000000233234344456554443543102000022256789ACCCDDDDDDCCCCCCBAACDFFFFFFFFFEEEDCB98999AAA99A9999AA999999989999ABBCCCCDDCCCBBAABABBBBAA98887887667655444335434555577766665554455443354544466667677766566676664005100000000000000000000000000000000000000000000000000000000000000000000000000044332258ABBCCCBAEEDDCDCCCCCCCDC9999ABIMQRSWabbbegky_________-xuurvvtsuurolfgikjgbZZcfimmhihecaaXRQPPPPPMMMKKKKICAABBBBA9ACCDBBAAA999888865789999A888765640000000000000000000002203233244332450000100000224336654444000000000000000000045445564555555200000008889998ABBBA88888899AB99AAACCCCBBABABBBAAAA999A9AA9003599CCCCCDDDDDDDC98665654545555542344301322011133400022110000000001216678888889BBCCCBAAA999AAAABBBBCCCDDDDCCBBBACBA866777887875655544445444455554676565665554544303435323402000000000000000000000000300200000333322456666568888777677666563023321443668BCCDDEEEEDDEFHGHJPRSTSRPNNQadfkosvwwwthUMMNKJIHFDBBA86664410010024689DDEEEEEDDDC9988556657889987766754455555656643205444310000"},{"name":"Home, walks 4","place":"home","truth":[2,78,-1,42,1,153,2,78,-1,42,1,152,2,78,-1,42,1,256,-1,42,1,128,-1,138],"on":[0,40,1,27,0,22,1,14,0,200,1,19,0,259,1,26,0,238,1,25,0,82,1,6,0,158,1,47,0,66],"score":"122222333333444455666688BBCCCCCBBBBCDDFEGHHHGGGGGGGIJIHGFFGHGHGHHGD988AABAABBBBBBBBBB9CEGHJKKKJJIIHFEDCBA8777777777877788777666555555544444333333322222211111110010000011111011100000000111111111111111110000000000000000000000000000000000000000000011111111111111111111111111111100123334455555666677ACCCCBBEIJJJJKLKJJKKKKIECCCBAABAAA99888789ABA99ABBCCCCBBBAABBAA9889ABBBBAAAABBCBCBA888899997777776666666555544443322222222211111111000000000000000011100000000000000001111121111101000000000000000000111111111111111110111111222222221111101000000000011111112222222333344456667889ABBDCCCDEFGGFGIIIIHIJJIIHIIIJJJKJIGDBA8886665555555555669AAAAAAAAAAAA98779BDDDCCCCCCCB99999988877777766654443333222223322222222222211111111111122222222222222211111111001101111111111111111111111111101011111111122222222122222222221111101111111111223333333334444554455666889ABDEHHNOPPONKHGHIOPPOLIHGFEDCBBB8777665444434444444333222222222222111111111111111110002345567889ABDEFFFFFFGEDEFGGFECBA998777777777666554443332223444444333334443321000011111111112222111000000011000111122222222222223332221111222222222322222211211111111000012233334455666666777CHJLLKKKJJJIJJIHGECDEEGIJKKLLMMMMMMMMLJIHHGEECCBB9665555555567BDDDDDCCCBBA8896334443333332222222111110000000000011"},{"name":"Home, walks 5","place":"home","truth":[2,53,-1,42,1,53,2,53,-1,42,1,52,2,53,-1,42,1,53,2,53,-1,42,1,53,2,53,-1,42,1,52,2,53,-1,42,1,53,2,52,-1,43,1,52,2,53,-1,42,1,53,2,52,-1,43,1,52,2,53,-1,43,1,52,2,53,-1,42,1,53,2,52,-1,43,1,155,-1,76],"on":[0,66,1,25,0,86,1,21,0,293,1,25,0,121,1,29,0,422,1,36,0,101,1,39,0,88,1,33,0,134,1,13,0,122,1,52,0,237,1,7],"score":"1122233334455556677778899AAABBBBA98744444457788ABCBBBCCBCCCCDEEEFGHILTnoopooooooooooiGEEDCCBBBBBAAA9998999A998776666555443333333333333333332211123444555555555666677778899BDDDDDEGJJJGFFGHIJKKLNMIHFEDA9999A99988888899999999AABABA9989889AAABCDCBAA9989999A99887654322221110000000000000000000000000000012333334556677889999999AAAABA99988889ABBDDDDCBAAA9AA99A99876789999AAAABCDDDDCCCEEDDDDDCCCCCCCCA999AABBA99776655444433332211000000112222222222211112222222345678899A99999A99AABBBBA987665566666679BGIKKKJKKKLPPPOOKIHHHHHIHG9888888778888888888888998887755445555554444332222222222122211000010022344444443444566678999AAAA988888887898888AAABBCCDEEFGGHJJJJIIHHHHGGGGGFGGGFFEDDCCBAAA8887777778877766666654444333333333222211100001000000000001122334455555555455677777788999989AA9999999AAAAAA98999AAAAAA999AABBCCCBBAAAABBBBAAAA99988877788888998888889999BBBA99776655555444333444433322222111011211221222221233445456677788889888888889ABBDDDEDDDDEEEEEDC9888BBBBBBBBABCCDDCA9989AAA99987778889988998899AAAAA988666555433233223222122222222210000001112222222222221112333445667788999989ABCCCCCBBBABAAAA98889CDDEEEFIJJMNRTXYafkortutvwxvutsqmifcZXWOMDBBABCCDCBBAAA99766665554544444444555555442100111111222222222122223345677889AABBBBBBBBAAA9999899AABBDEGGGIIIIIKLLLMNMMNONNNNNMNPPNMMMLJJJIIIHF99999999998888888876666555554445566777665432110101111111111212122333445566677789AABBBBCDJNPPPPOOONMMNNPNJGEDFGGGGGGGGFECBBBCBABBBBA9ACCCCDDDCCCBBBBCCCCCBBBABBBBCCCBBBA9977655566666665544433222100021110000001111100010146678899AAAAAAAAAAABCDDDDDDBBBCCCDDDFGGGGFEEDDDDDCBBBA9889AABBBBBBBDEEEDDDDDCCCCCCA99AAAA99999ABBCCBBAAA9988876666666655544333333322222122222233344677899AABBBBBCCCBBBCCDDEEFGGHHGGGGGFEFFGJMMNNOOPRRTUVcllmmnnnopqqqpohONNMLKJJEAAA99AABBBBAAAAAA988899988886554332122121123333333333333333221235566776666666666678999999999ABBBBA9AA99BBCCBAAAAAABCDCBBAABABBAAA99988754333222222222222221110000001112211211246889ABCCDCCCBBABBAAAAAABBBBAAAA998865422456666677899ABBA9779CEHIKSVYZ"},{"name":"Home, walks 6","place":"home","truth":[2,54,-1,41,1,53,2,52,-1,43,1,52,2,53,-1,42,1,53,2,52,-1,43,1,53,2,52,-1,43,1,52,2,53,-1,42,1,53,2,52,-1,43,1,52,2,53,-1,42,1,53,2,52,-1,43,1,53,2,52,-1,42,1,53,2,52,-1,43,1,52,2,53,-1,42,1,155,-1,76],"on":[0,47,1,24,0,140,1,18,0,135,1,19,0,113,1,22,0,109,1,48,0,251,1,17,0,121,1,53,0,98,1,53,0,236,1,21,0,26,1,10,0,100,1,43,0,89,1,19,0,90,1,47],"score":"00000011345666677778899AAAAAAA99878666566666667HQSTUSQRXXWWVVVRMMLLLMLCBBAAAAA999889998998777766665544443333332222333222222211122111001101111111111111222223444677788999ABBCBBBBBBBBBBBBBBBBBBBAABAAA88888888899EEEGIJJJJJJJJKKGGGFDCBBAA9998888776666666555544444333322221001110001111111111112222333333322222344677777889AAA9999889BACCBBCCCCCCDDCBB9999888886767799CCDDDGIKKLLLLKJHHIIIIGECBB9999888876666665444444332110000000000111222222222222222211222222233345556778889AABBCDEEEEEEEECCBBCCEEEEEEEEEEDEEILKJJJKKKKKKKKKFCBBBCBBBBAAAAABBAAAAAAA9A99999AAA9999997666554454444433221111112221111110000000001111134445677888ABBBBBAABBBBBCCBBFGHGGGGGFGGGGHQRXeijjjjkkmnooopldVWUUTSRPOGGFFEEE8888888887777666655443333222222122211211122223333333332333322200000122334556677888999AAAA9999999999999AAAAAAAAAA9998877777899AABCCCCCBBBBBAA99AAAAA9AAAA9999988777776555444333332221000000000000000000000000111112222222334456677777789AABCCBDEFFFEFFFFFFEFGFECCCDDDDDCCCCCCBBBBAABBBCCDCCDDDDDDDDDCCCBBBBBBAA999887666565555555555555666666655556665543322245566777666555444557888899AAAABBBBBCCDCDFGJKKKKMRQRQPOOPQSUUWWYWXZehiihjhffegaYbbWRQQQQQPOMIGF999888888777777665554443333333334444443333344444333221000111122222222334445566777888899AAABBCDDEEDGHJLMMMMOQSSSTUTSRQTWXXWWVVXZbdiihebcdccbbaXWUOMLJHECAA999988777666555555444332222100000000212111111000101110001111111122333456667788999AAABBCDDDDDCCCCA888889AAAAAABBAAA98999A99AABCDEEEEEFFEFFFEDCCCCBBBAA9877777777666655543322211110000000000111110211111222121112112222223345556667789AACCDEHJKKKKKLMMMMMMMLJHHGEBA98999988888899BCCCCDEFFGGGGGFEEEEDBA99998888876666555544443443333332222211101100000001100010000111111223344467778889AAAABBGGFFFFFGGFEFGGGIIJJKLOQSTTUVVVUWZcfjnonnnmmmlkjhebULFDC988888887777666555444444322234556566666666666665555433222211322222333333344446778899ABBBDKMORSSSTUTTTTTTQPNGBAA88765544433344444333222111111222222211111122222111100000002222233334344567777799AAACFGGGGHHNahikkklklmmllljeWWWXdddbdefefecbaWVQNLHDCD"},{"name":"Home, walks 7","place":"home","truth":[2,53,-1,42,1,53,2,52,-1,43,1,53,2,52,-1,42,1,53,2,52,-1,43,1,53,2,52,-1,42,1,53,2,53,-1,42,1,53,2,52,-1,43,1,52,2,53,-1,43,1,52,2,52,-1,43,1,52,2,53,-1,43,1,52,2,53,-1,42,1,53,2,53,-1,42,1,155,-1,76],"on":[0,46,1,29,0,404,1,25,0,121,1,17,0,434,1,31,0,118,1,29,0,414,1,25,0,212,1,45],"score":"3444444454556677777788ADEEEDDDDCBCCCBB9ABCDDDEGGGHLLPPPPOOOOONNNMKJFDEDDDDC77888899888888888777777766666555544443322211100000011111110111011000000000000112334555667777788888888778899989999ACBBBA9AAAAAAABBAAAAAAABBBBBBDCCCCCCCCBBBBAA776767767766666555444444443333222222222221211111111111100011112334443445555566667677999999ABBBCCCCCCCBCCCBBBA9998888877777777789AA999999999BDCCCCCCCCCCCCCA87666666555555444443333222111111111111000111011011111111011001334456677777889999999988999998EFFFFFFFFFGGGGGDDDDDDDDDDBBBBA876667778888777766666666655555433333222221100000000000001111112222222211000000000000002223355666777778889BCDCCCDEEEEGIIIHGGGGGFEEEEDBBBBBCCCCDDDDDBBCBBAAAA989888877666665556666666666654333322221000000000000000000000000000000110011111222233455666666666677889A9AAAABCCCBBBB999999998877777777777777999999888899AA988888888888888887777777655544444443333222222233333333333333332111111112222333444455555556667888CCDDEEEEEEEEDDD9AAA99999A999998777777777788989AAABBBBBBAAAAAA98888877777666665555565566666666665432222112222222222222222222233334455566667777777777888899BBBBBBCEFGGGGGHGHHHHGGEDDFFFFEEDDDEDDDDC98788999889999999A9988888777666655555543332333322222222222100000000111222222122233445667666667666788888888888889889999FIIIKLMNNNNNNPPLJJJIIHFGGGGECBAA999889888887776677776555554543333322221111111111111111111111111111122222322222234455555666555666666777777AAAAAAAAAAABBBB8888888AAAAABABBBBBAAA988888888878888888777766677776666665544444444433332211111111111111111222333444433333333345577777777777777777766767777777778888888878887777667778AAABBBAABBBBBBA8888777777766666655555555554332221111100001000000000000111111100000111122223456677777777777899AAABBCCDDDDDFEEEGHHHHGGGGGIGHHIFFEDDDDEDD778899AAAAAA9998777766665555555545444433333222211111111111100000000000000011100000000012233444555566666677788888889AAA999988888887666666665555554331110001111222222221100000000000011222222222234555666666666677888DGHMMMNMQQQQQSRSSTSSRRQNPPPPMNMLLMNNOPPONNNMIE"},{"name":"Home, walks 8","place":"home","truth":[2,52,-1,43,1,53,2,52,-1,43,1,52,2,53,-1,42,1,53,2,53,-1,42,1,52,2,53,-1,43,1,53,2,51,-1,43,1,52,2,53,-1,43,1,52,2,53,-1,42,1,53,2,52,-1,43,1,53,2,52,-1,43,1,52,2,53,-1,42,1,54,2,51,-1,44,1,155,-1,75],"on":[0,44,1,46,0,78,1,35,0,172,1,16,0,108,1,29,0,104,1,55,0,80,1,14,0,14,1,15,0,9,1,11,0,78,1,39,0,112,1,10,0,137,1,37,0,12,1,18,0,98,1,50,0,82,1,14,0,37,1,14,0,81,1,71,0,77,1,23,0,88,1,42],"score":"10011223448ABBBCCDDDDDDDDDDDDDDDDCBBBBBCCCCGJPQSUVWWjwzz________________-zvkYPMMMLKKJJJGGDB998887888888877766666554444333334444444433332211101111111333344457ACDDDDEDDEEGHJJIIHHGEEEEEEEFFEEFFFFFEEEDDDCCCCBBBBBBBCCCCCBBBAAAACEFEEEEFFFFFFFGEBA99999999887777666655555444444332222112332333333233333333333334456789AACCCCCCDEEDDDEEFDCBBBA9AABBCDDCCCDEEEEEEEEDCBBBBBA99BBBBBBBBDDDDEEGGHGGGGGGGGGGGGCBA99AAAA999877776654543432222223333334344433333333333222334456ADEEEEEEEEEEEEEEDDCCCCBBBDDDDDDDEEFFFFFFEEDDEFGGFFFGGGGFFFFFFFFFFFEEDDEDCCCBBBABBBAA9888777666666666544444443220012222333333334444333444444444456678899ABCCCDEEFFFFFFFGEDDDDDEEEFFFGGGGGHIIJIIIGFFGGGGGGFEEDDEEEEDDDDCCCCCCCCCCCDDDDDDCCCB98665544433333334332221011333443334444444221100011211122233344455579ABBBCCCBCDDFHIJJJJKKKKJIGE97668ABCCDEEEFGGGGGFEEFFFFEECBABBDFFFGGHHHHHHIIHGBBAAABBBBAAAAA9987765555666666666543333444433344445556666665555569DDEEEDEEDEEFGGGFEEEFEEDDDEEEFGGHHHFFEDCCDEEEDCCCCCCAAABBCDEEEFFFFFFFEDDCBAAAA99999898888876666666655442333332212222233222111100001101200000121256677888ABBBBCDDDDEGGHHGGFEECCAAACDDDDCDDDDDEEFEEBCCCCCCCBBBBBCDDDDDCDDDCCCBBBAAA999899999999887765555554323234454444443322222211100222223322122333444555679AAAABCCCDDFGGHHHHIJIHHHHHGGGGGGGGHHFFEEFFEEEDDCCBBBCCCCBCDEFHHGHGHGGGHHHGFFCBBAA9AAA998777666665544333322011012222221101222332210101121112223344589ACCCCCCCDEEEEEEEDDDCCCECCBDEFHJKOWdotx___________________wrrqpmoddbRRRQLHHHGGGCBBABB9999999888888776666666655544455544333344444434333333221224556667899AABBBBBDEFGGFFFEEEDCCCCCBCBCCCDDDDEEEFFFEEEEEEDEEDEECBCCDEFFFGGFGGHHHHHHGDCBBCCCCCCCCB9987766666555444444443323333332200000000000000011012334479AABBBCCBBCCEGHHHGGGFFFFFEFDDEHHHHHIIJJJJIIHIFFFEEDDCBBCCCDDDDEFEEFFFEEFEEDDDDDDDCCBAA99AAAAA9A99876665554444443343333333211112101102001222333445669ADEEEEFFEEEEEIJLMNOOONLKLLLLLLLKIEDCABBBAA98878766665555454433333333333433444343344434444454444334556777999999AAAABBBBBAABCEJUZdkpuxyy--____________________xsWTQLKKLL"},{"name":"Home, walks 9","place":"home","truth":[2,52,-1,43,1,53,2,53,-1,41,1,54,2,52,-1,42,1,53,2,52,-1,43,1,53,2,53,-1,41,1,54,2,51,-1,43,1,53,2,52,-1,42,1,53,2,53,-1,42,1,53,2,52,-1,43,1,52,2,53,-1,42,1,53,2,52,-1,43,1,52,2,54,-1,42,1,154,-1,77],"on":[0,39,1,56,0,105,1,39,0,155,1,14,0,277,1,11,0,83,1,29,0,16,1,13,0,144,1,7,0,246,1,32,0,9,1,15,0,77,1,42,0,145,1,6,0,162,1,12,0,92,1,6,0,74,1,26,0,18],"score":"12223444566767788887889BCDDCCCBBBBACCCCGHILLKKKKKKIKKLKMLJJJJJKKHIIKKJHJKKJIIHHGGIIIJJIEDCCCCCCAAA89AA9AAAAAAAA97766553434443333210001002333233444334444433444566777778899AABBBAAAA998899999999AAABCCEFFGGFFFFEEFFFFGGGGHIIIHHIIIGFCCCDEFEEECCBA9ABBBBCDDDDDBBAAA9888754100012212003223220000000232332332022124666676778888898878AABEEEEEDDCCCCBBBA988889999999A99AAAAAAAACCCCCCCCCCCBCDDB9999999787789CFFHHHHIHHHGGGGECA8776553343332213322221222322220123333335666788898999998899999999887888988888888888888ABBBBABBBBBABBB867889999A9A9AABAA99BCDEFFFFEECBBCCCBB964445555444445444444333333100000000000000000022223567777677777777778888877777777888888888888888889889889999999899A999A99AAAAAAA9ABBBAA9CFHIJKJIGEDDBA99876543311000000000000000000000000000000100000366799CDFFEEDBAAABDEEEDCCCCBBBBCEFGGGGHHGGEEDEFGFGGGGGGGEEEEEEDDBBBAA99AAAADDDFFGFFDDCCCCCCCCB97777777666554444432322333344443332120100000000102224455556666677888899AABBBBAAA9988888887878899ABBBAAABCCCCCCCBBABBBAAAABBBCCDDDDABABAAAAABCDFGHIHGDBAA98766787666544442202201000012110133333334433333235779BEFFEEEDCAAAAABBBCCCCA9988788777778888999989AAAABBBBBBBBBBCCBBBBBBBCCCCCCCCCCCCBAABCFFFFFECBBAA999966654444333333333322322334343222333333231212335445899BBBBAA89999AAAA99888888777566789ABBBCCEGHHGFFEFFEEEFEECBBCCDEEFHHIIIHEBBBAAABCDEGHGGGGFFGGHGGGEB75555544333333344444433331000122345555444333334555555666567789AA9999999CDDEEHHJJJKLMMLKLLOPNNQQRRRRRRRRSRQONLLJHHHIIGFA99999999ABBA9986666655455444444555444333332223222212222223220000011101334456679BCDDCCCBA99A9998ACCCCCBCCCBBAAA9999988899999A9CCCCCDEEEEEFEEEDFFFGEEEECA9ABCDDDDDCCB99988875555444333200000000000000000000011223444444444445666677888999999999AAABBCCCCBA999AA9ABAAA9AAAAAAAAAAAAAAA998888A99999AAAAAAABBBBBBABAA9889CEFGGFGGGGFFFFEDB8666645566655555443220000000000000000000000002024456677777788889BBBCBCCCCBBBBCBA99ABABDEFFGGFFFECB87643012232234443333321223333323333344344444444455689ABBBCCBBBCBBAAACBDEEGKY_______________rkdWURRP9643438ABBCCCBCCCD"},{"name":"Home, walks 10","place":"home","truth":[2,52,-1,42,1,53,2,52,-1,43,1,53,2,53,-1,42,1,52,2,95,1,53,2,52,-1,43,1,52,2,53,-1,43,1,52,2,53,-1,42,1,53,2,52,-1,43,1,53,2,52,-1,43,1,52,2,53,-1,42,1,52,2,53,-1,42,1,54,2,52,-1,42,1,155,-1,76],"on":[0,39,1,43,0,90,1,45,0,135,1,20,0,101,1,15,0,133,1,54,0,90,1,53,0,240,1,48,0,107,1,38,0,118,1,13,0,17,1,18,0,87,1,58,0,87,1,79,0,183,1,27,0,11],"score":"211112233344444555578878999ABBBBCCBAAACGHIJJKLLMMOPPQQPNLIFEEEEHKKKKJJJJJJJIIIHEEDAAA9999999989876766665555443333222222111111222211111111101110001000001222333344445556688AGLNNNOPPPPPPPPPNJHHHGFFGIJJILLMKKKKKKKJHHHHCCBBAA9AA99AAAAA99888887776655555555555554444444332211111110111111100001000000000001112223444455566788888888AABBBCDCCCBBBBBBBBCEDDEEFFFFFFGHHHHHFEEFFEFFGEDDCBBBBBBBBAA99999887777766555543333333333333333333322111111111110011111111111223444444455556678AAABCCCCFHHIHHHGGGGGFFFCBAABBBBBBCBBABBBBBCCCBBBBBBBBABBBBBBBA87777766555545555555544444443332222221112222111111111111111111111111111122233334444555567778DDFJMNQRSTTUTUUTSSPNLGFFEEFFFFHGGHGFFFEFEDDDDBDDDDCDDDCCBAAA9888877555444433344444433333333322111111111011000000000000011111122333334444555566778CFGLLNNPPQQRRRRRQQOONMLKKKKKKJHFEDCCEHHMONNNNNNNNMMKHHEBAA99966554444433344455565555555543332111111111111111001110011111111111123334445555666777789AAAABDEEEEEEEEDCCDDCBCBBBBBBBAAAAA9988889899AAABBAAABBBBBBB99A9888777766665555555554444343332222111111111222222222222222111111122223344445555667AABFHHHHHHHIJJKKKKJJJJJKLKKJKLLLKLKLLMMMMMMKHHHHDDDDBAAAAAAAAAABBBAA9988776666444455444443333333333222222211111111223344444443334444444445555565667789ADDEEEEEFIJJKKKKIIILMMNNLJJJIIIMNNLKKJJJKIFEEECBBBBBBBBA99998876655555555554444444444444433222221111110001000000000000001001111222223444444556678999AABCCCCCBBBBCCDDFGGGGGGGGGFEEC75577766666777799EGHIIJJJKKKKKIIFDCA9876655555444444444444333333322232332221111111111111111111111112344555555666666778BDDEGHJJKKMNNNONMMLHHGGGHFDFFFFGGEDDDDGHNPRSTTTSSSSSRQPLIECCCBBBA88776655554555555544332222222222211111100000000000000000000012234556666555667778ABBDIJJJJKJIIIIHHHFEKMNNOOPPPPOOONLJFEFFFFGGGGGGFFEEFFEEFGGHIIIIJIIIIIIIHGFFFFFEDDB8776544444444566655544333333322121222211211111123345778877766555566777778AAABBCCBBBBCCBB9988877676555544444332221100000000011111111111111111111111100011233333334455677889AACCCCCCCFFFEGGGGGGHHJJJGGFFDEEDDDDDCCCCAAA99998653"},{"name":"Bedroom, empty 1","place":"bedroom","truth":[0,2700],"on":[0,2700],"score":"0000202200000000000000000000000000000020007887AABA886669A898898AA9A0000000000000000000000000000000030000000000455000000000000000000000000000000000000000000000000000000000000000000003357704466540000000000000003230048BA76200000000000000003666000343400000000777666689AA996000000013000002100440200000440400000000000000000003345853689AB9B9500000000000000000000000000000000000000000043555420000000000000000000000000000000000000000000000038788725600000000000000000000005764555673004030002000000160000000012008898979420305888405000000000000000599AAA974500300000000000045679ACDDCBBBABBBAAA9A98889ABA9ADDCCDDCCCBCCCBA877677865765320044000000000000300675478A9BBABAAA7778770200447447661376877675540002300000000000000000000000000002646550047984446778788876676420545852000000000000000000144565899ABCABAA9A999988640463700021013102000055475300230045443044787878600086760000000000000000000000000000000000000300000000000000000004545254000000040400101766062000000000004557899AAA99866658699ACBABACCDCBBA88704664000879ABCBBBBCBBA805532002001000000000000000000000000000000000000000000055767687999BCB98776400000000000000000000000000000250000000000000000020364547879BCCCA9987450000000000000000000000000000000000000000023000000000000000000000000000000013488AAAAAAA9D59734556530644098ABAAAABCA873000000000000004547888777750000200000000000000034655040002000000000000000000688575554666746001676799AAAACCCACBCBBAAA99898885465000000000000000405666205000000002203643599AAA9A989AAAAA9988300000000000000000000000000000000044000000000000000000656656999869AAA986676799CBA8888AA996500000000002669AAABBAA98886630002136898987566660032000000513538A99A9976889757524465566500000000000000000040000596007760445361208BC9000000000000000877A9788660000000226436868998788575886667664745000000000000000000000000000000000461508ACBA97AA98663300000000002588878AABBBCCCCCCDDFEEFFFFFFEDDDCCA9998998AACBA8259642767889A8BCBBBCC99998700000000000000016761000056177875546996950200000415546668876000000000004208989BBB778877762420036A99CCDBCAA99BCCCCC9ABDBDDDDCA764567002010000000000000000000326565077847AAA9A9899A8AAA99A978897560000000043245405673654020000074466456866424674001340069AABBB9ACB99620000000000000000000000000000000000005566899ABBA98A88876300000000000025659ABA94463030565667897A899A9568720000000000000000000000000000000000000000000000000000000000000000000000000000000000005404601467785952667086000000000000000000000000000000000000000000000000000000000000000000000503000002000000000000000000000000000001309767977850000000000000000000000000202000000000000000000000000000000000000000020000000000000000000000046514673611000000000000000000007788544056650200000000000000000000000000000000000000000000067742253000000000056740000000000000000000000000000000"},{"name":"Bedroom, empty 2","place":"bedroom","truth":[0,2700],"on":[0,2700],"score":"175554577777776543000000000000000000000000000000000002001054367650000000300000000000020055757876324000000054589898777643400000002230000000000000000000000000000000000000000000000000000000000000000000000000000000002200000000000000000000000000000000000000000000000000000000000000000000000000000000043145304445300000000000000000000000000000200000000300000200000044300000000000000048BBBBBABB98A9986204767A88AAAAAAAA77779A99BCCCCABBCCDCDCBABA9A9778754215000003400347755665300000000000000000566000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000300000000000000000004688A888AABCCCAA97846577776586559876400005347750056678876565777764256688654235889BCBBA877698500000000589CBCCCCC998504410475458879BBA9BB966768986572630200000000000004667689A98876300000000000025789A9831000000000000489CDEDDDCBCCCBBCDAAACCBBB88866000054247450564786978888AA9359889AA988504786400024468AAAAACBCBCCCDCBA99887989873200030000000000000046767ABAABCBA877469A99996546662000000000000002643000500333003202447657778889777886884302200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000026640440455643152034305000104400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004300000006554056779998850000000000000000000000000000000236788886675257000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000315640686999999998877845020000000000006345347777878876888887644035004300000266664789ABBBBBCBBCCBBA99AABBBA97545500000000000000058A9AAAABBBBACBBBBBBBAA9756422000000000550278BCDBABB88764552000467799999BCBCDABB899878951400025546ABBCCDDDDEDBC9973300000000000000002035777AAAB9AAA9A989BA9A776200043855467AABCDDDCBBB99A977779845325856547600000000000000000300877787445530040000000000000000003000000136466875345400000000000000000000000000000000000000000000000221022347744000000000000000000000000000000000000000000000000000000434432000000000000000000000000000000000000000025965542000440000010000040000000000002000000000000000000000003552657899ABA874416077600000556513126632200000000000000000000443420002000000000000000000000000000000000000000000000000000000000000000000000000000300000000000000000000000000000000000000000357667974000000000000000000000000000000000000000000000000000000000014554576665621443210000000000000000000000000000000000000000004423020003000000000000000028A9A98887787656000000000000000000000000000000000000000000000000000000000000000000000000000476789888723400000000000000000000000000003100000000000000000450310024432000000000000000000213400006555564033001300000000000000000000000000000"},{"name":"Bedroom, empty 3","place":"bedroom","truth":[0,2700],"on":[0,2700],"score":"0000000447555687500000002302203886650000000000000000000000000000000000240000000006254477567676630213300437765774200000000000000000003522322127889977675000000000000000000230500000000000000000000000000000000010003000000000000000000000000000000000021350032476765776758777677777055300000000000000046899A8ABABBBABAA9A76710300032226286577667457663000544457840000000000000000011035989A99ABCCBABA989888553444100000356645020330300000001024025165775400000220000304400033011335000000000000000000000000000000000000004400007677999989ABAAB788660000000000000000000000054144665445565600030200002000431000000000000000040454568989989977676420030000000000000000000000044657867877554304575466656676788865560000000000000003034457633000000000000000000320000000000000000000000000000000000000433488899889640000000000000000400003023000000000000000000000000000000000000000000000000000000000000000000000000000556689877788997750200000000000000000000000045788888775456400000000000020000000004400000000000000000000000000000000000000666600000003000000205668877A8676678678668AABBBBABABAAAA97987578889AA998835665355556877687688988640004757866766769A87663657659A97798A9999988667200000000000000000000000000000000003000430000000000000000000000000000000000000000000000000020000000000200000022467663205202000000000000000000000000000000000000000000000000456245352232042200000030000000000000000000000000000000004540000000047000000000000000023000000000000000000043300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000313034411005576675555355667766107777988664000300000000000000000000000020000035755557545300000443000034477888676685655777745533666576799ACACBBA9995798755405000153000000000354354450023033200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000400000324440100055545000000000000000030000000000000000000000000000000000000042300366640576526658778998565680500041456899A9A9A9866640000000000020045642326556557440444577631444545668566777963466534788979ABB9A9877644220005345479878878999A9987301005020000006754400000000000000000000014000000000000000000059ABBAAAA9988AAA97678764300000200000000002200003257300100000000000003000000030300000000000000256576566300000000000000000457998997668630000000000000000010000000000000000000000000000000000000000000000000000000000656540687699BBBBAA77550100000000000300455468B98899AA9A9988620005444555560346030000000002220000000000000000000000000000000002400000000000000000000000000000000000000000000000000000000000000000005500002144697760234556573000030000000000010005454000000025432456788779BA998778776653000000000000002526667655465465440000000000000000000000003575654000000201000356777877788777510365897631454579876467889AA8"},{"name":"Bedroom, empty 4","place":"bedroom","truth":[0,8700],"on":[0,8700],"score":"00015656440343344300000000000000235640000000000000026776653105766320000002543000214454554500000000000000010344300000000000000000000002022100000000000000000000000000000000003455454566566667788897778877656677515655467898646664430300000000000000000000000000000003032556556774455556567866666657877777676677877656641545653332011253020000000350000000000000000000000002343443553331040000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000344455443000000000000000000000000000000000000000000000000000000000000000000032000210000120000000000000000000000002454466565554555335535522665454453332401341000333001555446566565654223433102434245565666544455655576546554200324400023555400000000000000000000000000000000000000000000010222300000000000000000000001400045667667655446766631456545334000034532345555577878998889877753030004224468879AAAAA9987888887677777888865466656666655657666552432655566767789876566566630000324000000234555576878898899777877656665543200004330000000000000000000000000000000000000000000000000000000004300000102103300024413566656666677677889ABAAAA887787666211365699A9ABAA9988777334400000000000121003446700000000000000002004436645666564787756675300000000000000000000000000004665556788899A9866675000000000000203666676668899998998889AAA98A99878777764477564799A99999988778656565653430022000010000246545666543344024224334565556767887877899998753510021000000110044442000002000000000000000000000000000000000000000000000000000002014000000000000000000000000000000000000000000000000000455545545678877778887555430324100020454000000000000000000355445667887666656887776566665567767888877889876576645667656555621243333234445655533555667667665546444320000000000022300011204323024545566766654666667642454465434342346444444565566666678998778766664550045432000000002300100000000240564457665545557667778889778766675510000000000000025667764344222000000025555652455667400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005442002322420000000034445545457544100000000000000045578866767776500000000000000002300225556777630001300000000000000000000000000021413000000000000000000000000000000000000000000000000000000001120000000000000000002000000000000000000000000000000000000000000020000000000000000000000000000000000004555552200000000000000000000455466743454034425520154455650000000000000000004566553201445445547878888778875440032002220300023022676666567740333244665657898999999879998888667978898876676888776554467766642023330000000000000000011000000000031000220000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010005775665455443541013242314455400000000000000001300000002000000000200000000000000000000000000001000024666566510000000000000445300000000000000000000000255767889ABBAAA99999978750000020000000000010000041555445445678887666557655003444556776455778888776455566644244766666677685576454530000000000000000000000000000221000000000000000000043021020040100000000033000000000000000004355400200020335544440000000000000004323125154655653556656665657789887566667774544445664541000000000000000044022465340000000300000206565455320433000400333445441575489ABBBBBCCBBABBA8644423001000000000041000144455786643555440000003678777778799AA9887778888756556456787877765665654000000000000032445654456443551000000000000000000000000000000000000000000000000000000005220265556665000000000000000000000000000000000000000300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000030000000344442002000033223554444555544330222330230000000000000000000000000000000000034214342400000004435655536779887876765545455400003454555545446897878887776665000030000003453440000000000000000022644433123577768898999888750340000000000000000004463426898886773403300000000000002232004335545665643345776566655568988656542567875676765688675553000042000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000244544440000000000000003344000000000000000000000000200000000000223243043434301000000000000000000000000000000000000000000000000001031000434100000000000000022000000000332000000000000000000000000000000000000000000000000000200001100023320010000004303432345788999A9999999877666644345565555666576666435543000000000000055776777788777543124430432556777876567789788787655778887788874433323444500000000000202555676667768899999889887654465566777666677645243000000000430200034443357667455303000000014476554456765443200344556799AA9A888889877666546779998877787776777547766777776665666777643344313430000034310000000334332544666677776654253565553000343566666643530000000000000001000000000000000000000000000000000000000000000000000034300000000000000000000000000000000000000000020001400300000000000000000003454012220001353000000010444000000000000000000000210135667777767654434403423213567666665554330000000000000000024411000032356654577875566765446766434400000000000000000335456667654032000000000003200000000000000000004776766554300000000000000324403000000000002254644443330200000000000123567789A9887776777776546666566555230000000000000301210000000000000000000000000000000000003344410000000000325467676776664320000000000000000001300000000005542200000031130000000344434455754403300000100322340243433555555668677889663400000001000000000000000000000000000000100000000140002010000000003220335431322330220000000000000004767888888777786430000000000000000000000000000323345534644566665460454578876667889997785668986676767655443254300005350000000244350004404101016555566AACCCBAA9AA9A9987458898A9998999998654434200000000021000000000000000000000000000000000010000000000035354556300000000000000000000000000000000000002000000000000000000000000000000000000004444000000000000000000000434234310000000000000002022000012000001100000000000000000000000000000000000000000000000000000000000000000000000000043000000000000003446541002356584531000022200000000000000003322421220000000000000000000000000000020000000000000000200000000024645465488787887554457743444200000000000000002000000357667564678766454200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000002000000000000000000000000043002000000000000000000000000000000445675433000000000000000000000000000000000000000000000000000006657668977666777767776666777543222352000000000000000000000000200003100000000000000000000000000000000000000000000000000000000000230043444553440310000200001000000043022000000000000001555435365545440022411456666767767774000232035654356876643353000000000014433553675656676766655420000000000000000000000010000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000000000000000000003400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000236652305545321000066776677789A9986544424677788667676687653030200100000303355687767756440200000000000000000004467879AAAABBBBBAA9A96676540000000000000000000000034000000000000000444545555335554445432420000000000000000000000000000033355667555655431000000000000000023200000000000000000233400000000000000334331230100000000000000000000000024535200334000000000155421555457676542556555554556554552023352020000000000002333467888998987678777667556667767777776665443430000334543454001220000146667554554353000000045456775400000000000000355677777999AAA999978887654430000020000000100000000000300000000000000000000000000000000000000000000000000044423000000000000000000435667777788987675653314430002355565555567666555565775555455687678778888777566640000000000000001445668998899998898777677876766666789A999AA8988765000000000000000000000000332344563200000000000000000000000000000000000000000000000000000000000000000000000000304457776664303030000024156876889999977866655305446555767788887876676325200024000433440000000000000000023222455424343002343200132322353202000000200000014688875577788865665556666553000000000000000002400000000010000000135533311300003000000000043000000000000000000000000000000000000000000000000133200000000000000000030000000000000000000000000000000000000000003552000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000020000133300000000000000000000000000000000002422343020000000000000000000000000000000000000000000000000000000000000000014330000020000000000000000000000000000000000223244541000422000000000000000000000000000000000000000000000000000332000000000000000"},{"name":"Bedroom, empty 5","place":"bedroom","truth":[0,2700],"on":[0,2700],"score":"00000000000000000000000000000363205555878887658899AAA999899AA9865530000120000033044353446778899997756666764545558876155035420000000000000003002455420200000000000005351555456000000000000000046866666650000000000000000000000000000022000000000000000000000003452779AAABAABBBAA977655775400022000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000304567656457888897776565660000000444533324000000000000000000000000000000000002000005545355406789876666444550000000000000000000001000032454336665553443326750005437654540556436686867899AAABA998989986564400000000000000000000000000002456768779876664345453220000000000000000000267776677663022000000000000000000000000000000000000000000000000044435756778AAA9988740000000000000000000000157884543435412300000000000000000166646332340000100000323000020004456676888877555554532000000420000002643242425440000024665542446400000000000000546888889A988755643253024135655676644400000000000000000000000000000000000000000000000257878876667777775454466756300000200000000000000000000000000000000000000000000000000453346464255543433300000000004304000000300000043565675668999546688767664000000000000000004556354269866554444544300000000000335577876765444234545466556643000000004467878888877765697689AABABBAAA8788543422313543658AAAAAABCBBCCBC76556230000000000031300010000000000000000000000000000000000000000000000000000000000000000000000000000000015130000000000000000340677778AA987878776886223234000114000010430403440000000000000000000000000002000000336568789ABCCCBCCDCCBBBA876766764640000000000000000005878887776434001420300143544443000000000000000010013000000000000000000000000000000230000000000000000000000000000200555245677686565300000000000000000000000000000000000000000000100000000000033356552441434000000000000000000000566777778640000000000000000001000656165688768898644300000000000000000000000000000013369ABA9999A9999B987897567899898799779AA887775565787888A986787787422041565776633450000000000000000000000000000000000000000000000000000000000000000032234331677420000000000000000000000000000004353242000020000000000000000000000000000000000000403544567662200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000025145545500000000000000000000000030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000135788766666567787787989AAA99998875543533796332020000000000000000100000544030000000000000000000000000000000000000000"}]}</script>
+<script>
+'use strict';
+{
+const $ = id => document.getElementById(id), make = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const {EMPTY, STILL, WALKING, UNKNOWN, span, pct, rate, plural} = Engine;
+const NAMES = {[EMPTY]: 'Empty room', [STILL]: 'Sitting still', [WALKING]: 'Walking', [UNKNOWN]: 'Not scored'}, WORDS = {[EMPTY]: 'empty', [STILL]: 'still', [WALKING]: 'walking', [UNKNOWN]: ''};
+const trim = n => String(Number(n.toPrecision(3)));
+
+// ---- the sample ------------------------------------------------------------
+const packed = JSON.parse($('samples').textContent), LEVELS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_';
+const unrun = a => { const o = []; for (let i = 0; i < a.length; i += 2) for (let k = 0; k < a[i + 1]; k++) o.push(a[i]); return o; };
+const sample = packed.recordings.map(r => {
+  const truth = unrun(r.truth), step = packed.step;
+  return {name: r.name, t: truth.map((_, i) => i * step), hold: truth.map(() => step), truth, sensor: unrun(r.on), score: [...r.score].map(c => LEVELS.indexOf(c) / 63 * packed.top), step, gap: 0, notes: [], length: truth.length * step};
+});
+const SAMPLE_SETTINGS = {trigger: null, skipAfter: 3, skipBefore: 0};
+
+// ---- state -----------------------------------------------------------------
+let recs, first, now, isSample, hashes, result, curve = [], chosen = 0, at = 0, playing = null, showAll = false, waiting = null;
+const changed = () => ['trigger', 'skipAfter', 'skipBefore'].some(k => now[k] !== first[k]);
+function use(list, settings, fromSample, sums) {
+  stop(); recs = list; first = {...settings}; now = {...settings}; isSample = fromSample; hashes = sums; showAll = list.length <= 16;
+  chosen = fromSample ? 1 : Math.max(0, recs.findIndex(r => r.truth.includes(WALKING))); at = 0;
+  curve = Engine.sweep(recs, now);
+  $('after').value = now.skipAfter; $('before').value = now.skipBefore;
+  render();
+}
+function render() {
+  result = Engine.score(recs, {...now, tuned: changed()});
+  heading(); facts(); wall(); look(); proof(); tune(); code();
+}
+
+function heading() {
+  $('what').textContent = isSample ? 'Our own detector, tested the same way' : `${plural(recs.length, 'recording')}, ${span(result.length)}`;
+  $('about').textContent = isSample ? 'Fifteen real recordings from two homes. It misses most walking in the first home, which is why testing matters. Your recordings will replace these.' : [...new Set(recs.flatMap(r => r.notes))].join(' ') || 'Read without any problems.';
+  $('back').hidden = isSample;
+}
+function facts() {
+  const {walking, walks, empty} = result, fact = (big, what, more) => make('div', {className: 'fact'}, make('b', {textContent: big}), make('span', {textContent: what}), make('small', {textContent: more}));
+  $('facts').replaceChildren(
+    walking.seconds ? fact(pct(walking.share), 'of walking time caught', walking.range ? `Likely ${pct(walking.range[0])} to ${pct(walking.range[1])} for more recordings like these` : 'Too few recordings to give a likely range') : fact('None', 'of these recordings has walking', 'Add some to see what it catches'),
+    walks.total ? fact(`${walks.noticed} of ${walks.total}`, 'walks noticed', walks.delay == null ? 'No delay to measure' : `Half of those within ${walks.delay.toFixed(1)} seconds`) : fact('0', 'walks to notice', ''),
+    empty.seconds ? fact(String(empty.alarms), `${empty.alarms === 1 ? 'false alarm' : 'false alarms'} in ${span(empty.seconds)} of empty room`, empty.alarms ? `Likely between ${rate(empty.range[0])} and ${rate(empty.range[1])}` : `Could still be as many as ${rate(empty.range[1])}`) : fact('None', 'of these recordings has an empty room', 'Add some to count false alarms'));
+}
+const share = (p, k) => p.time[k][1] ? p.time[k][0] / p.time[k][1] : null;
+function summary(p) {
+  if (p.time[WALKING][1]) return `${pct(share(p, WALKING))} caught`;
+  if (p.time[EMPTY][1]) return p.alarms[EMPTY] ? plural(p.alarms[EMPTY], 'false alarm') : 'Stayed quiet';
+  return p.time[STILL][1] ? `${pct(share(p, STILL))} motion` : 'Not scored';
+}
+function wall() {
+  const shown = showAll ? recs.length : 14;
+  $('wall').replaceChildren(...recs.slice(0, shown).map((r, i) => {
+    const b = make('button', {className: 'strip', type: 'button', onclick: () => { stop(); chosen = i; at = 0; mark(); look(); }},
+      make('span', {className: 'n', textContent: r.name, title: r.name}), make('canvas'), make('span', {className: 'r', textContent: summary(result.parts[i])}));
+    b.setAttribute('aria-pressed', i === chosen);
+    return b;
+  }));
+  $('more').hidden = shown >= recs.length; $('more').textContent = `Show all ${recs.length} recordings`;
+  paintWall();
+}
+const mark = () => [...$('wall').children].forEach((b, i) => b.setAttribute('aria-pressed', i === chosen));
+
+// ---- drawing ---------------------------------------------------------------
+let ink = {};
+function colors() {
+  const probe = make('i', {hidden: false}); probe.style.cssText = 'position:absolute;visibility:hidden'; document.body.append(probe);
+  for (const k of ['bg', 'ink', 'soft', 'line', 'hit', 'miss', 'false', 'still']) { probe.style.color = `var(--${k})`; ink[k] = getComputedStyle(probe).color; }
+  probe.remove();
+}
+function surface(c) {
+  const r = Math.min(devicePixelRatio || 1, 2), w = c.clientWidth, h = c.clientHeight, g = c.getContext('2d');
+  c.width = Math.round(w * r); c.height = Math.round(h * r); g.setTransform(r, 0, 0, r, 0, 0);
+  return [g, w, h];
+}
+function hatch(g) {
+  const c = make('canvas', {width: 12, height: 12}), p = c.getContext('2d');
+  p.strokeStyle = ink.miss; p.lineWidth = 4; p.beginPath(); for (const d of [-12, 0, 12]) { p.moveTo(d - 2, 14); p.lineTo(d + 14, -2); } p.stroke();
+  const pattern = g.createPattern(c, 'repeat'); pattern.setTransform(new DOMMatrix().scale(.5)); return pattern;
+}
+/** What to draw: [lane, colour, start, end] for each stretch. */
+function stretches(r, on) {
+  const out = [], kind = i => r.truth[i] === WALKING ? on[i] ? 'hit' : 'miss' : on[i] ? r.truth[i] === UNKNOWN ? 'line' : 'false' : null;
+  const lane = (n, f) => { for (let a = 0, b; a < r.t.length; a = b) { const v = f(a); for (b = a + 1; b < r.t.length && f(b) === v; b++); if (v) out.push([n, v, r.t[a], r.t[b - 1] + r.hold[b - 1]]); } };
+  lane(0, i => r.truth[i] === WALKING ? 'ink' : r.truth[i] === STILL ? 'still' : null); lane(1, kind);
+  return out;
+}
+function lanes(g, w, top, h, r, on) {
+  const x = t => t / r.length * w, half = h * .42, miss = hatch(g);
+  for (const [n, v, a, b] of stretches(r, on)) {
+    const wide = Math.max(x(b) - x(a), v === 'false' ? 2 : 1);
+    g.fillStyle = v === 'miss' ? miss : ink[v];
+    if (n === 0) v === 'still' ? g.fillRect(x(a), top + half / 2 - 1.5, wide, 3) : g.fillRect(x(a), top, wide, half);
+    else g.fillRect(x(a), top + h - half, wide, half);
+  }
+}
+const paintWall = () => [...$('wall').children].forEach((b, i) => { const [g, w, h] = surface(b.querySelector('canvas')); lanes(g, w, 0, h, recs[i], result.parts[i].on); });
+
+function look() { $('which').textContent = recs[chosen].name; $('seek').value = 0; place(at); }
+function trace() {
+  const [g, w, h] = surface($('trace')), r = recs[chosen], on = result.parts[chosen].on, x = t => t / r.length * w, bars = r.score ? 46 : 96, base = h - bars - 16;
+  if (r.score) {
+    const level = now.trigger ?? (isSample ? 1 : null), top = Math.max(...r.score.reduce((m, v) => v > m[0] ? [v] : m, [0]), (level || 0) * 1.3) || 1, y = v => base - v / top * (base - 6);
+    if (level) { g.strokeStyle = ink.miss; g.setLineDash([6, 5]); g.beginPath(); g.moveTo(0, y(level)); g.lineTo(w, y(level)); g.stroke(); g.setLineDash([]); g.fillStyle = ink.miss; g.font = 'bold 13px Arial'; g.fillText('Trigger', 4, Math.max(y(level) - 5, 12)); }
+    g.strokeStyle = ink.ink; g.lineWidth = 1.5; g.lineJoin = 'round'; g.beginPath();
+    const every = Math.max(1, Math.floor(r.t.length / (w * 2)));
+    for (let i = 0; i < r.t.length; i += every) { let v = 0; for (let k = i; k < Math.min(i + every, r.t.length); k++) v = Math.max(v, r.score[k]); g.lineTo(x(r.t[i]), y(v)); }
+    g.stroke();
+  }
+  lanes(g, w, h - bars, bars, r, on);
+  g.fillStyle = ink.miss; g.fillRect(Math.min(x(at), w - 2), 0, 2, h);
+}
+function place(t) {
+  const r = recs[chosen], on = result.parts[chosen].on; at = Math.min(Math.max(t, 0), r.length);
+  let i = 0, j = r.t.length - 1; while (i < j) { const m = (i + j + 1) >> 1; r.t[m] <= at ? i = m : j = m - 1; }
+  const k = r.truth[i], said = on[i], two = n => String(Math.floor(n)).padStart(2, '0'), stamp = s => `${Math.floor(s / 60)}:${two(s % 60)}`;
+  $('clock').textContent = `${stamp(at)} of ${stamp(r.length)}`; $('truth').textContent = NAMES[k]; $('said').textContent = said ? 'Motion' : 'No motion';
+  const call = k === UNKNOWN ? ['', 'soft'] : k === WALKING ? said ? ['Caught', 'hit'] : ['Missed', 'miss'] : said ? [k === EMPTY ? 'False alarm' : 'Motion with nobody walking', 'false'] : ['Right', 'ink'];
+  $('call').textContent = call[0]; $('call').style.color = `var(--${call[1]})`;
+  $('seek').value = at / r.length * 1000; $('seek').setAttribute('aria-valuetext', `${stamp(at)}. Really ${NAMES[k]}. Sensor says ${said ? 'motion' : 'no motion'}. ${call[0]}`);
+  trace();
+}
+function stop() { if (playing) cancelAnimationFrame(playing); playing = null; $('play').textContent = 'Play'; }
+$('play').onclick = () => {
+  if (playing) return stop();
+  const r = recs[chosen], speed = Math.max(1, r.length / 25); if (at >= r.length - .01) at = 0;
+  let last = performance.now(); $('play').textContent = 'Pause';
+  const tick = t => { place(at + (t - last) / 1000 * speed); last = t; at >= r.length ? stop() : playing = requestAnimationFrame(tick); };
+  playing = requestAnimationFrame(tick);
+};
+$('seek').oninput = e => { stop(); place(e.target.value / 1000 * recs[chosen].length); };
+{ const c = $('trace'), go = e => { stop(); const b = c.getBoundingClientRect(); place((e.clientX - b.left) / b.width * recs[chosen].length); };
+  c.onpointerdown = e => { c.setPointerCapture(e.pointerId); go(e); }; c.onpointermove = e => { if (e.buttons) go(e); }; }
+$('more').onclick = () => { showAll = true; wall(); };
+
+function proof() {
+  $('can').replaceChildren(...result.can.map(x => make('li', {textContent: x.text})));
+  $('cannot').replaceChildren(...result.cannot.map(x => make('li', {textContent: x.text})));
+}
+
+// ---- the trigger -----------------------------------------------------------
+function tune() {
+  const usable = curve.length > 0; $('tune').hidden = !usable; if (!usable) return;
+  const level = now.trigger ?? (isSample ? 1 : null), near = level == null ? null : curve.reduce((b, c, i) => Math.abs(c.trigger - level) < Math.abs(curve[b].trigger - level) ? i : b, 0);
+  if (near != null) $('trigger').value = near + 1;
+  $('tv').textContent = now.trigger == null ? isSample ? 'as tested' : 'your sensor’s own answers' : isSample ? `${trim(now.trigger)} times the tested one` : trim(now.trigger);
+  $('tnote').textContent = changed() ? 'You’ve changed the settings after seeing the results, so this is tuning now, not a test.' : '';
+  $('reset').disabled = !changed();
+  drawCurve();
+}
+function drawCurve() {
+  const svg = $('curve'), w = svg.clientWidth, h = svg.clientHeight; if (!w) return;
+  const q = result.empty.seconds + result.still.seconds, here = {flagged: q ? (result.empty.flagged + result.still.flagged) / q : 0, caught: result.walking.share || 0};
+  const max = Math.max(.02, ...curve.map(c => c.flagged)), x = v => 46 + Math.sqrt(v / max) * (w - 62), y = v => h - 46 - v * (h - 66), dark = 'var(--bg)';
+  const text = (a, b, s, more = '') => `<text x="${a}" y="${b}" fill="${dark}" font-size="14" ${more}>${s}</text>`;
+  const ticks = [0, max / 10, max / 3, max].map(v => text(x(v), h - 24, v ? v < .1 ? `${(v * 100).toFixed(1).replace(/\.0$/, '')}%` : pct(v) : '0%', `text-anchor="${v === max ? 'end' : 'middle'}"`)).join('');
+  svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+  svg.innerHTML = [0, .5, 1].map(v => `<line x1="46" x2="${w - 16}" y1="${y(v)}" y2="${y(v)}" stroke="${dark}" opacity=".25"/>` + text(38, y(v) + 5, `${v * 100}%`, 'text-anchor="end"')).join('') + ticks
+    + text(46, 14, 'Walking caught', 'font-weight="bold"') + text(w - 16, h - 5, 'Motion with nobody walking', 'font-weight="bold" text-anchor="end"')
+    + `<polyline fill="none" stroke="${dark}" stroke-width="2.5" stroke-linejoin="round" points="${curve.map(c => `${x(c.flagged)},${y(c.caught)}`).join(' ')}"/><circle cx="${x(Math.min(here.flagged, max))}" cy="${y(here.caught)}" r="9" fill="var(--miss)" stroke="${dark}" stroke-width="3"/>`;
+}
+$('trigger').oninput = e => { stop(); now.trigger = curve[e.target.value - 1].trigger; render(); };
+$('reset').onclick = () => { stop(); now = {...first}; $('after').value = now.skipAfter; $('before').value = now.skipBefore; render(); };
+for (const [id, key] of [['after', 'skipAfter'], ['before', 'skipBefore']]) $(id).onchange = e => {
+  const v = Number(e.target.value.replace(',', '.')); if (!(v >= 0 && v <= 600)) { e.target.value = now[key]; return; }
+  now[key] = v; curve = Engine.sweep(recs, now); render();
+};
+
+// ---- files -----------------------------------------------------------------
+const hex = async data => crypto.subtle ? [...new Uint8Array(await crypto.subtle.digest('SHA-256', data))].map(b => b.toString(16).padStart(2, '0')).join('') : null;
+async function open(list) {
+  const good = [], bad = [], sums = [];
+  for (const f of [...list].sort((a, b) => a.name.localeCompare(b.name, undefined, {numeric: true}))) {
+    try {
+      if (f.size > 80e6) throw new Error(`${f.name}: it’s over 80 MB. Split it into shorter recordings.`);
+      const data = await f.arrayBuffer(), text = new TextDecoder().decode(data);
+      if (text.includes('\u0000')) throw new Error(`${f.name}: this isn’t a text file. Save it as CSV first.`);
+      good.push(Engine.parse(text, f.name)); sums.push(await hex(data));
+    } catch (e) { bad.push(e.message); }
+  }
+  $('problems').hidden = !bad.length;
+  if (bad.length) $('problems').replaceChildren(make('h3', {textContent: `${plural(bad.length, 'file')} couldn’t be read${good.length ? `. The other ${good.length} ${good.length === 1 ? 'is' : 'are'} below` : ''}`}), make('ul', {}, ...bad.map(m => make('li', {textContent: m}))));
+  $('ask').hidden = true;
+  if (!good.length) return $('problems').scrollIntoView({block: 'center'});
+  if (good.some(r => !r.sensor)) {
+    waiting = [good, sums]; const all = good.filter(r => r.score).flatMap(r => [r.score.reduce((a, b) => Math.min(a, b)), r.score.reduce((a, b) => Math.max(a, b))]);
+    $('askwhy').textContent = `The readings run from ${trim(Math.min(...all))} to ${trim(Math.max(...all))}.`; $('ask').hidden = false; $('first').focus(); return;
+  }
+  show(good, sums, null);
+}
+function show(good, sums, trigger) { use(good, {trigger, skipAfter: 2, skipBefore: 1}, false, sums); $('bench').scrollIntoView(); }
+$('ask').onsubmit = e => { e.preventDefault(); const v = Number($('first').value.replace(',', '.')); if (!(v > 0)) { $('askwhy').textContent = 'Type a number above zero.'; return $('first').focus(); } $('ask').hidden = true; show(...waiting, v); };
+$('choose').onclick = () => $('files').click();
+$('files').onchange = e => { open(e.target.files); e.target.value = ''; };
+addEventListener('dragover', e => { e.preventDefault(); $('drop').classList.add('over'); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) $('drop').classList.remove('over'); });
+addEventListener('drop', e => { e.preventDefault(); $('drop').classList.remove('over'); if (e.dataTransfer.files.length) open(e.dataTransfer.files); });
+const showSample = async () => { $('problems').hidden = $('ask').hidden = true; use(sample, SAMPLE_SETTINGS, true, [await hex(new TextEncoder().encode($('samples').textContent))]); };
+$('back').onclick = showSample;
+
+// ---- saving ----------------------------------------------------------------
+async function save(filename, data, type) {
+  if (window.claude?.use) { const d = await claude.use('downloads'); if (!d) return 'Saving isn’t available in this preview.'; try { await d.save({filename, data}); return 'Saved.'; } catch { return 'Not saved.'; } }
+  const a = make('a', {href: URL.createObjectURL(new Blob([data], {type})), download: filename}); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); return 'Saved to your downloads.';
+}
+$('example').onclick = async () => { const r = sample[1]; $('example').textContent = await save('example-recording.csv', 'time,truth,sensor,score\n' + r.t.map((t, i) => `${t.toFixed(1)},${WORDS[r.truth[i]]},${r.sensor[i]},${r.score[i].toFixed(2)}`).join('\n') + '\n', 'text/csv') === 'Not saved.' ? 'Save an example file' : 'Example saved'; };
+let codeNow = '';
+async function code() {
+  const mine = JSON.stringify({version: 1, files: [...hashes].sort(), trigger: now.trigger, skipAfter: now.skipAfter, skipBefore: now.skipBefore}), sum = hashes.every(Boolean) ? await hex(new TextEncoder().encode(mine)) : null;
+  codeNow = sum ? sum.slice(0, 16).replace(/(.{4})(?=.)/g, '$1-') : 'not available in this browser'; $('code').textContent = codeNow;
+}
+const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+function report() {
+  const s = result, light = {ink: '#171713', hit: '#2f6f4f', miss: '#b3402a', false: '#8a5a00', still: '#8f8b7c', line: '#b9b5a6'};
+  const strip = (r, on) => `<svg viewBox="0 0 1000 30" preserveAspectRatio="none" width="100%" height="30">${stretches(r, on).map(([n, v, a, b]) => { const x = a / r.length * 1000, w = Math.max((b - a) / r.length * 1000, 1); return `<rect x="${x.toFixed(1)}" y="${n ? 17 : v === 'still' ? 5 : 0}" width="${w.toFixed(1)}" height="${n ? 13 : v === 'still' ? 3 : 13}" fill="${v === 'miss' ? 'url(#h)' : light[v]}"/>`; }).join('')}</svg>`;
+  const item = x => `<li>${esc(x.text)}</li>`, sensor = $('sensor').value.trim(), tester = $('tester').value.trim(), cell = (p, k) => p.time[k][1] ? pct(share(p, k)) : '';
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(sensor || 'Wi-Fi sensor')}: test report</title><style>body{margin:0;background:#fff;color:#171713;font:16px/1.5 Arial,sans-serif}main{max-width:900px;margin:auto;padding:36px 20px 60px}h1{font-size:38px;letter-spacing:-.03em;line-height:1.08;margin:0 0 8px}h2{font-size:24px;letter-spacing:-.02em;margin:36px 0 8px}.b{border:3px solid #171713;padding:12px 16px;margin:20px 0}.t{border-color:#b3402a}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}td,th{border-bottom:1px solid #b9b5a6;padding:7px 8px 7px 0;text-align:left;vertical-align:top}.w{overflow-x:auto}li{margin:6px 0}svg{display:block;margin:4px 0 14px}code{overflow-wrap:anywhere;font-size:13px}@media print{.r{break-inside:avoid}}</style></head><body><svg width="0" height="0" style="position:absolute"><pattern id="h" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="3" height="6" fill="#b3402a"/></pattern></svg><main>
+<h1>${esc(sensor || 'Wi-Fi motion sensor')}</h1><p>${tester ? `Tested by ${esc(tester)}. ` : ''}Report made ${new Date().toLocaleDateString(undefined, {dateStyle: 'long'})}. ${plural(recs.length, 'recording')}, ${span(s.length)}.</p>
+<div class="b"><b>Self-check.</b> ${isSample ? 'This is the sample that comes with the tool.' : 'Whoever holds the recordings ran this test. Vers3Dynamics hasn’t seen the recordings or checked the result.'}</div>${changed() ? '<div class="b t"><b>Tuning, not a test.</b> The settings were changed after the results were seen.</div>' : ''}
+<h2>What this shows</h2><ul>${s.can.map(item).join('') || '<li>Nothing yet.</li>'}</ul><h2>What it doesn’t show</h2><ul>${s.cannot.map(item).join('')}</ul>
+<h2>Every recording</h2><p>Top: what was happening (black is walking, a thin line is sitting still). Bottom: green is walking caught, red stripes are walking missed, brown is motion with nobody walking.</p>${recs.map((r, i) => `<div class="r"><b>${esc(r.name)}</b>, ${span(r.length)}: ${summary(s.parts[i])}${strip(r, s.parts[i].on)}</div>`).join('')}
+<div class="w"><table><tr><th>Recording</th><th>Walking caught</th><th>Walks noticed</th><th>Motion while still</th><th>Motion while empty</th><th>False alarms</th></tr>${s.parts.map(p => `<tr><td>${esc(p.name)}</td><td>${cell(p, WALKING)}</td><td>${p.walks.length ? `${p.walks.filter(w => w.delay != null).length} of ${p.walks.length}` : ''}</td><td>${cell(p, STILL)}</td><td>${cell(p, EMPTY)}</td><td>${p.time[EMPTY][1] ? p.alarms[EMPTY] : ''}</td></tr>`).join('')}</table></div>
+<h2>Repeat this test</h2><p>Open the Wi-Fi sensor check at wifi-test.vers3dynamics.com, add the same files and use these settings. You should get the same check code.</p><ul><li>Trigger: ${now.trigger == null ? 'the sensor’s own answers' : trim(now.trigger)}</li><li>Skipped after each change: ${now.skipAfter} s. Before each change: ${now.skipBefore} s.</li><li>Check code: <code>${codeNow}</code></li></ul>
+<p>File fingerprints (SHA-256):</p><ul>${isSample ? `<li>Built-in sample: <code>${hashes[0] || ''}</code></li>` : recs.map((r, i) => `<li>${esc(r.name)}: <code>${hashes[i] || 'not available'}</code></li>`).join('')}</ul></main></body></html>`;
+}
+$('save').onclick = async () => { await code(); $('saved').textContent = await save(`${($('sensor').value.trim() || 'wifi-sensor').replace(/[^\p{L}\d._ -]+/gu, '').trim() || 'wifi-sensor'} test report.html`, report(), 'text/html'); };
+$('copy').onclick = async e => { const b = e.currentTarget; try { await navigator.clipboard.writeText('ciao_chris@proton.me'); b.textContent = 'Copied'; } catch { const r = document.createRange(); r.selectNodeContents($('addr')); getSelection().removeAllRanges(); getSelection().addRange(r); b.textContent = 'Address selected'; } };
+
+// ---- start -----------------------------------------------------------------
+const repaint = () => { colors(); paintWall(); trace(); if (curve.length) drawCurve(); };
+colors(); showSample().then(() => { let w = 0; new ResizeObserver(() => { if (document.body.clientWidth !== w) { w = document.body.clientWidth; repaint(); } }).observe(document.body); });
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', repaint);
+new MutationObserver(repaint).observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme']});
+}
+</script></body></html>

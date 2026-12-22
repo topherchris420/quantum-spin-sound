@@ -124,7 +124,9 @@ Weak and moderate coupling now reads low. At rho 0.5 in slow signals, sync avera
 
 From `python bench/real_recordings.py`, which documents the datasets, licences and scoring. No Vers3Dynamics hardware was involved.
 
-## Final test: Wallhack1.8k, scored once with settings already committed (`88ca10b`)
+> **Licence note.** Wallhack1.8k is tagged CC BY 4.0, but its page also says “non-commercial research purposes only”. It is used here for open research. Don't use it, or anything made from it, in a product.
+
+## First final test: Wallhack1.8k, scored once with settings already committed (`88ca10b`)
 
 LOS is direct view and NLOS is through a wall. New detector:
 
@@ -158,3 +160,56 @@ Detector before this change, scored the same way:
 | | empty | 4.4% | 4.9% |
 
 The targets were 85% of walking on average, at least 50% in the worst session, and empty rooms flagged at most 5% of the time, with empty rooms taking priority. A trigger of 0.12 reached 86.4% and 54% but flagged empty rooms 5.6% of the time, so 0.14 was used; it misses both walking targets (79.2%, worst session 43%). Most of the empty-room time comes from bursts in two sessions (s01, s02) that are as strong as walking. The person may still have been moving; the labels can't settle it.
+
+---
+
+# The next version of the detector, December 22
+
+The first version used one fixed trigger for every room and a one-second window. This one learns its trigger from the first quiet minute (that minute's average plus four standard deviations, never above the old fixed trigger) and looks at three seconds at a time. It went through two rounds, each on recordings it had not seen.
+
+## Round 1: locked at `19f3eb6`, then scored once
+
+Two datasets from other homes and other hardware. This round used a one-second window averaged over three seconds.
+
+| Recordings | Truth | Minutes | Time flagged as motion | Middle recording | Range | Flag turned on |
+|---|---|---|---|---|---|---|
+| one home, short walks | still | 19.4 | 1.0% | 0-4% | 3 times, 9 per hour |
+| one home, short walks | walking | 11.6 | 18.3% | 0-41% | 38 times, 197 per hour |
+| bedroom, nobody there | empty | 65.0 | 0.0% | 0-0% | 0 times, 0 per hour |
+| bedroom, small movements | walking | 9.8 | 81.5% | 82-82% | 15 times, 92 per hour |
+
+In the new home it noticed 37 of 84 walks; the version before it noticed 25. So the gain on the recordings used for tuning (60% to 94% in direct view, 23% to 62% through a wall) mostly did not carry over. Walking there changes the signal slowly and only a little, and the short window threw that away.
+
+## Round 2: locked at `e713639`, then scored once
+
+The window became a plain three seconds. These trials, from the University of St. Gallen, had not been opened before.
+
+| Recordings | Truth | Minutes | Time flagged as motion | Middle recording | Range | Flag turned on |
+|---|---|---|---|---|---|---|
+| laboratory | empty | 297.8 | 1.0% | 0% | 0-16% | 596 times, 120 per hour |
+| laboratory | still | 148.4 | 11.0% | 4% | 0-91% | 2651 times, 1072 per hour |
+| laboratory | walking | 97.6 | 94.2% | 99% | 29-100% | 11875 times, 7299 per hour |
+| living room | empty | 149.9 | 0.5% | 0% | 0-9% | 190 times, 76 per hour |
+| living room | still | 71.8 | 12.7% | 7% | 0-91% | 1802 times, 1506 per hour |
+| living room | walking | 48.8 | 85.3% | 90% | 23-100% | 6133 times, 7534 per hour |
+
+The flag was on at some point in every walk, on every link.
+
+- **It could answer only about a quarter of the time.** Packets came in bursts, and the detector makes no claim without enough of them. Those seconds are not in the table. On a link like these it would show nothing for most of a walk.
+- **336 results, but only six walks.** Each trial is one person walking for two minutes, heard by 56 links at once. The links are not independent evidence.
+- **Someone sitting at a desk often counts as movement,** 11% to 13% of the time, and up to 91% on some links.
+
+## The same version on recordings already used
+
+These are not a fair test, because they shaped the design.
+
+| Recordings | Truth | Minutes | Time flagged as motion | Middle recording | Range | Flag turned on |
+|---|---|---|---|---|---|---|
+| one home, short walks | still | 19.4 | 1.9% | 2% | 0-4% | 7 times, 22 per hour |
+| one home, short walks | walking | 11.6 | 27.1% | 25% | 5-55% | 54 times, 279 per hour |
+| bedroom, nobody there | empty | 65.0 | 0.0% | 0% | 0-0% | 0 times, 0 per hour |
+| bedroom, small movements | walking | 9.8 | 88.3% | 88% | 88-88% | 19 times, 116 per hour |
+
+In the first home it now notices 53 of 84 walks. **That home is still a clear weakness:** nearly three quarters of walking time is missed.
+
+Through-wall walking has not been retested on unseen recordings.
