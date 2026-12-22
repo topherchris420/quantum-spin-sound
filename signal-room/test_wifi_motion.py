@@ -37,6 +37,42 @@ def free_udp_port():
         return s.getsockname()[1]
 
 
+def feed(d, seconds, hz, amplitude, noise=0.06, start=0.0, seed=1):
+    """Frames with packet noise plus an optional slow ripple; returns the flags."""
+    rng, base, flags = np.random.default_rng(seed), np.full(52, 20.0), []
+    phase = np.linspace(0, 6, 52)
+    for k in range(int(seconds * hz)):
+        t = start + k / hz
+        d.push(t, base * (1 + amplitude * np.sin(2 * np.pi * 1.0 * t + phase) + noise * rng.standard_normal(52)))
+        flags.append(d.evaluate(t)["moving"])
+    return flags
+
+
+class MovementFlagTests(unittest.TestCase):
+    def test_noise_alone_is_still(self):
+        self.assertLess(np.mean(feed(w.MotionDetector(), 60, 20, 0.0, noise=0.12)), 0.01)
+
+    def test_weak_walking_over_noise_is_motion(self):
+        d = w.MotionDetector()
+        feed(d, 30, 20, 0.0)
+        flags = feed(d, 30, 20, 0.22, start=30)
+        self.assertGreater(np.mean(flags[40:]), 0.95)
+        self.assertLess(np.mean(feed(d, 10, 20, 0.0, start=60)[60:]), 0.01)
+
+    def test_a_fan_becomes_the_usual_state(self):
+        d = w.MotionDetector()
+        flags = feed(d, 240, 20, 0.3)
+        self.assertTrue(flags[60 * 20])
+        self.assertFalse(any(flags[-20 * 20:]))
+        feed(d, 5, 20, 0.0, start=240)            # fan off, room quiet
+        self.assertTrue(feed(d, 5, 20, 0.3, start=245)[-1])
+
+    def test_too_few_packets_make_no_claim(self):
+        d = w.MotionDetector()
+        self.assertFalse(any(feed(d, 30, 5, 0.4)))
+        self.assertIsNone(d.state(29.8)["movement"])
+
+
 class ParsingTests(unittest.TestCase):
     def test_esp_csi_line(self):
         values = ",".join(str(v) for v in [3, 4] * 26 + [0, 0] * 6)
