@@ -67,6 +67,23 @@ class MovementFlagTests(unittest.TestCase):
         feed(d, 5, 20, 0.0, start=240)            # fan off, room quiet
         self.assertTrue(feed(d, 5, 20, 0.3, start=245)[-1])
 
+    def test_a_quiet_minute_lets_it_notice_weaker_walking(self):
+        d = w.MotionDetector()
+        feed(d, 61, 50, 0.0)
+        self.assertLess(d.state(61)["trigger"], 0.08)
+        self.assertGreater(np.mean(feed(d, 30, 50, 0.13, start=61)[150:]), 0.95)
+
+    def test_movement_in_the_first_minute_keeps_the_fixed_trigger(self):
+        d = w.MotionDetector()
+        flags = feed(d, 61, 50, 0.3)
+        self.assertTrue(all(flags[200:]))
+        self.assertEqual(d.state(61)["trigger"], w.MOVE_ON)
+
+    def test_a_learned_room_stays_quiet(self):
+        d = w.MotionDetector()
+        feed(d, 61, 50, 0.0)
+        self.assertLess(np.mean(feed(d, 300, 50, 0.0, start=61, seed=2)), 0.01)
+
     def test_too_few_packets_make_no_claim(self):
         d = w.MotionDetector()
         self.assertFalse(any(feed(d, 30, 5, 0.4)))

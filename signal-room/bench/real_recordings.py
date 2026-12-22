@@ -4,25 +4,46 @@ The recordings are other people's work and are not stored in this repository:
 
   presence   https://github.com/AndrewDemsDS/esp32-wifi-csi-presence (MIT,
              Andreas Demosthenous). ESP32-S3, about 20 packets/s, three rooms.
-  wallhack   https://zenodo.org/records/13950918 (CC BY 4.0, Strohmayer and
-             Kampel, Wallhack1.8k v1.0.1). ESP32, 100 packets/s, with the person
-             in direct view (LOS) and behind walls (NLOS), two antenna types.
+  wallhack   https://zenodo.org/records/13950918 (Strohmayer and Kampel,
+             Wallhack1.8k v1.0.1). ESP32, 100 packets/s, with the person in
+             direct view (LOS) and behind walls (NLOS), two antenna types. Its
+             licence is CC BY 4.0, but its page also says "non-commercial
+             research purposes only", so use it for research and nothing else.
+  edgesense  https://zenodo.org/records/24669078 (CC BY 4.0, Hari Prasad
+             Sampatirao). ESP32, about 98 packets/s, one home, one person who
+             sits still 10 ft away between short walks.
+  ufmg       https://zenodo.org/records/23960575 (CC BY 4.0, Warley Fernandes
+             Xavier). ESP32-S3, 40 MHz, 30 packets/s, a bedroom in Brazil:
+             long empty recordings, and one of small movements in place.
 
     python bench/real_recordings.py presence PATH/data/presence
     python bench/real_recordings.py wallhack PATH/wallhack1.8k --export clips.json
+    python bench/real_recordings.py edgesense PATH/edgesense-llm-dataset-v1/sessions
+    python bench/real_recordings.py ufmg PATH/data/01_raw
 
 Labels: 0 empty, 1 still, 2 moving. The first 8 s and last 3 s of every labelled
 block are not scored, following the presence dataset's author. Wallhack stores
 empty and walking rooms in separate files, so each walking file is played after
 the first 60 s of its matching empty file, and the rest of the empty file is
 scored for false alarms.
+
+EdgeSense phases last 10 to 15 s, so only the first 3 s of each is skipped. Each
+recording starts at its first idle phase, which is the detector's quiet time. The
+author's pilot session and the robot recordings are left out. "still" there means
+a person sitting still; the phases spent walking back to the chair are not scored.
+
+UFMG uses the empty sessions its author marked valid that last 10 minutes or more
+(C, F, G, J, L), from the start of the controlled window. The first 60 s are the
+quiet time. Session E, small movements in place, follows the first 60 s of C.
 """
 from __future__ import annotations
 
 import argparse
 import csv
+import inspect
 import json
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -30,7 +51,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from wifi_motion import MotionDetector, parse_esp32_line  # noqa: E402
 
-EMPTY, STILL, MOVING = 0, 1, 2
+EMPTY, STILL, MOVING, UNSCORED = 0, 1, 2, -1
 HEAD_S, TAIL_S = 8.0, 3.0
 CALIBRATE_S = 60.0
 TICK = 1 / 30
@@ -69,19 +90,72 @@ def load_wallhack(path):
     return np.concatenate([[0.0], np.cumsum(steps) / 1e6]), np.array(amps), np.array(labels)
 
 
-def scored(t, labels):
+def load_edgesense(path):
+    """One recording from its first idle phase on, plus how long that phase lasts."""
+    marks, stamps, amps, seen = [], [], [], set()
+    with open(path, encoding="utf-8", errors="ignore") as fh:
+        for line in fh:
+            cells = line.split(",", 4)
+            if len(cells) > 3 and cells[1] == "MARK":
+                if cells[2] not in seen:            # each mark is sent three times
+                    seen.add(cells[2])
+                    marks.append((float(cells[0]), cells[3].strip()))
+            elif len(cells) > 3 and cells[3] == "CSI_DATA":
+                parsed = parse_esp32_line(line)
+                if parsed is not None and len(parsed[0]) == 64:
+                    parsed[0][:2] = 0               # documented as not valid carriers
+                    stamps.append(float(cells[0]))
+                    amps.append(parsed[0])
+    t, amps = np.array(stamps), np.array(amps)
+    truth = {"idle": STILL, "cross": MOVING, "near": MOVING, "still_person": STILL}
+    starts = np.array([m[0] for m in marks])
+    codes = np.array([truth.get(m[1], UNSCORED) for m in marks])
+    first = next(i for i, m in enumerate(marks) if m[1] == "idle")
+    keep = t >= starts[first]
+    t, amps = t[keep], amps[keep]
+    return t, amps, codes[np.searchsorted(starts, t, "right") - 1], float(starts[first + 1] - starts[first])
+
+
+def load_ufmg(path):
+    """The controlled window of one session: (seconds, amplitudes)."""
+    path = Path(path)
+    timing = json.loads(path.with_name(path.stem + "_meta.json").read_text())["timing"]
+    begin, end = (datetime.fromisoformat(timing[k]).replace(tzinfo=None)
+                  for k in ("t1_condition_start", "t2_condition_end"))
+    stamps, amps = [], []
+    with open(path, encoding="utf-8", errors="ignore", newline="") as fh:
+        for row in csv.DictReader(fh):
+            if not begin <= datetime.strptime(row["timestamp_host"], "%Y%m%dT%H%M%S.%f") < end:
+                continue
+            parsed = parse_esp32_line(f"CSI_DATA,,,{row['rssi']},{row['data']}")
+            if parsed is None or (amps and len(parsed[0]) != len(amps[0])):
+                continue
+            stamps.append(int(row["local_timestamp"]))
+            amps.append(parsed[0])
+    steps = np.diff(np.array(stamps, dtype=np.int64)) % 2**32
+    return np.concatenate([[0.0], np.cumsum(steps) / 1e6]), np.array(amps)
+
+
+def scored(t, labels, head=HEAD_S, tail=TAIL_S):
     """True where a frame is far enough from a label change to be scored."""
     keep = np.ones(len(t), bool)
     edges = np.concatenate([[0], np.where(np.diff(labels) != 0)[0] + 1, [len(t)]])
     for a, b in zip(edges[:-1], edges[1:]):
-        keep[a:b] = (t[a:b] - t[a] >= HEAD_S) & (t[b - 1] - t[a:b] >= TAIL_S)
+        keep[a:b] = (labels[a] != UNSCORED) & (t[a:b] - t[a] >= head) & (t[b - 1] - t[a:b] >= tail)
     return keep
 
 
-def run(t, amps, labels, detector=None, score_from=0.0):
+def detector(quiet_s):
+    """A detector that learns the room for quiet_s, if this version can."""
+    if "quiet_s" in inspect.signature(MotionDetector).parameters:
+        return MotionDetector(quiet_s=quiet_s)
+    return MotionDetector()
+
+
+def run(t, amps, labels, d=None, score_from=0.0, head=HEAD_S, tail=TAIL_S):
     """Play the frames through the detector; one row per 1/30 s."""
-    d = detector or MotionDetector()
-    keep, i, out = scored(t, labels), 0, []
+    d = d or MotionDetector()
+    keep, i, out = scored(t, labels, head, tail), 0, []
     for now in np.arange(t[0], t[-1], TICK):
         while i < len(t) and t[i] <= now:
             d.push(t[i], amps[i])
@@ -105,6 +179,43 @@ def summary(rows):
         before = moving
     return {k: dict(share=v["flagged"] / v["ticks"], seconds=v["ticks"] * TICK, onsets=int(v["onsets"]))
             for k, v in result.items()}
+
+
+def walks(rows):
+    """Seconds until the flag came on in each walk; None if it never did.
+
+    Walks that begin with the flag already on say nothing about speed and count
+    as noticed at once.
+    """
+    out, start, before = [], None, None
+    for now, label, _, moving, _ in rows:
+        if label == MOVING and before != MOVING:
+            start = now
+            out.append(None)
+        if label == MOVING and moving and out[-1] is None:
+            out[-1] = now - start
+        before = label
+    return out
+
+
+def edgesense_sets(root):
+    for folder in sorted(Path(root).glob("20260930_*")) + sorted(Path(root).glob("20261001_*")):
+        t, amps, labels, quiet = load_edgesense(folder / "csi.csv")
+        yield "one home, short walks", folder.name, run(
+            t, amps, labels, detector(quiet - 1), score_from=t[0] + quiet, head=3.0, tail=0.0)
+
+
+def ufmg_sets(root):
+    root = Path(root)
+    first = None
+    for part, session in (("pilot", "C"), ("pilot", "F"), ("main", "G"), ("main", "J"), ("main", "L")):
+        t, amps = load_ufmg(next((root / part).glob(f"session_{session}_empty_*.csv")))
+        first = first or (t[t < CALIBRATE_S], amps[t < CALIBRATE_S])
+        yield "bedroom, nobody there", f"empty-{session}", run(t, amps, np.zeros(len(t), int), score_from=CALIBRATE_S, head=0, tail=0)
+    t, amps = load_ufmg(next((root / "pilot").glob("session_E_occupied_moving_*.csv")))
+    yield "bedroom, small movements", "moving-E", run(
+        np.concatenate([first[0], t + CALIBRATE_S]), np.concatenate([first[1], amps]),
+        np.concatenate([np.zeros(len(first[0]), int), np.full(len(t), MOVING)]), score_from=CALIBRATE_S)
 
 
 def presence_sets(root):
@@ -132,6 +243,7 @@ def wallhack_sets(root):
 
 def report(sets):
     names, pooled, sessions, all_rows = {EMPTY: "empty", STILL: "still", MOVING: "walking"}, {}, {}, {}
+    noticed = {}
     for group, name, rows in sets:
         s = summary(rows)
         all_rows[name] = rows
@@ -142,12 +254,18 @@ def report(sets):
             p[1] += v["seconds"]
             p[2] += v["onsets"]
             sessions.setdefault((group, k), []).append((v["share"], name))
+        noticed.setdefault(group, []).extend(walks(rows))
     print("\n| Recordings | Truth | Minutes | Time flagged as motion | Per-session range | Flag turned on |")
     print("|---|---|---|---|---|---|")
     for (group, k), (flagged, seconds, onsets) in sorted(pooled.items()):
         shares = [x for x, _ in sessions[group, k]]
         print(f"| {group} | {names[k]} | {seconds / 60:.1f} | {100 * flagged / seconds:.1f}% | "
               f"{100 * min(shares):.0f}-{100 * max(shares):.0f}% | {onsets} times, {3600 * onsets / seconds:.0f} per hour |")
+    for group, delays in noticed.items():
+        seen = [d for d in delays if d is not None]
+        if delays:
+            print(f"\n{group}: {len(seen)} of {len(delays)} walks noticed"
+                  + (f", half of them within {np.median(seen):.1f} s" if seen else ""))
     return all_rows, sessions
 
 
@@ -166,10 +284,11 @@ def export(path, all_rows, sessions):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("dataset", choices=("presence", "wallhack"))
+    ap.add_argument("dataset", choices=("presence", "wallhack", "edgesense", "ufmg"))
     ap.add_argument("path")
     ap.add_argument("--export", help="write the typical and worst walking sessions as JSON for the replay")
     args = ap.parse_args()
-    rows, sess = report((presence_sets if args.dataset == "presence" else wallhack_sets)(args.path))
+    rows, sess = report({"presence": presence_sets, "wallhack": wallhack_sets,
+                         "edgesense": edgesense_sets, "ufmg": ufmg_sets}[args.dataset](args.path))
     if args.export:
         export(args.export, rows, sess)
