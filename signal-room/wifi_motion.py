@@ -72,10 +72,10 @@ FLOOR_RATE = 0.5        # log units per second (x6 while warming up)
 FLOOR_HOLD_S = 120.0    # motion longer than this starts to count as the new normal
 # The motion flag, for radios with many subcarriers. Settings come from recordings
 # listed in bench/RESULTS.md and were fixed before the final test there.
-MOVE_WINDOW_S = 1.0     # window for one noise-corrected movement reading
-MOVE_AVERAGE_S = 3.0    # readings are averaged this long: walking lasts, noise cancels
+MOVE_WINDOW_S = 3.0     # window for the movement measure: walking lasts, noise cancels
+MOVE_FRAMES = 24        # fewer packets than this in the window: no claim
 MOVE_ON = 0.14          # trigger until the room is learned, and the highest it can be
-MOVE_LEAST = 0.04       # the lowest it can be
+MOVE_LEAST = 0.025      # the lowest it can be
 MOVE_OFF_RATIO = math.sqrt(0.5)     # the flag goes off below half the trigger's power
 QUIET_S, QUIET_SD = 60.0, 4.0       # learn the first minute: its average plus this many SDs
 STRONG = 4.0            # total energy this many floors up is movement even if packets are too
@@ -198,7 +198,6 @@ class MotionDetector:
         self._last_eval: Optional[float] = None
         self.trigger = MOVE_ON      # movement that counts as motion in this room
         self.learned = False        # True once the first minute has set the trigger
-        self._readings: deque = deque()     # (time, movement power) over MOVE_AVERAGE_S
         self._quiet: list = []
         self.usual = 0.0            # movement that has gone on so long it is the new normal
         self._view = dict(energy=None, acf=None, rate_hz=0.0, raw_level=0.0, movement=None)
@@ -265,11 +264,11 @@ class MotionDetector:
         Packet noise is unrelated from one frame to the next, so it averages out
         of the lag-1 autocovariance; a moving body changes successive frames
         alike and stays in. It can be slightly negative in a still room, which
-        is what lets noise cancel when readings are averaged. None means too few
-        frames, or a single channel.
+        is what lets the first minute show how far noise alone can reach. None
+        means too few frames, or a single channel.
         """
         x = [a for t, a in self.frames if t > now - MOVE_WINDOW_S]
-        if len(x) < 8 or (self.width or 0) < 2:
+        if len(x) < MOVE_FRAMES or (self.width or 0) < 2:
             return None
         x = np.stack(x)
         med = np.median(x, axis=0)
@@ -283,16 +282,11 @@ class MotionDetector:
 
     def _flag_movement(self, now: float, dt: float) -> None:
         """Set the motion flag from the noise-corrected measure."""
-        reading = self._movement(now)
-        if reading is None:
-            self._readings.clear()
+        power = self._movement(now)
+        if power is None:
             self._view["movement"] = None
             self.moving, self.moving_since = False, None
             return
-        self._readings.append((now, reading))
-        while self._readings[0][0] <= now - MOVE_AVERAGE_S:
-            self._readings.popleft()
-        power = sum(v for _, v in self._readings) / len(self._readings)
         m = math.sqrt(max(power, 0.0))
         self._view["movement"] = m
         self._learn(now, power)
@@ -320,7 +314,7 @@ class MotionDetector:
         if self.learned:
             return
         if now - self.first_t <= self.quiet_s:
-            if now - self.first_t >= MOVE_WINDOW_S + MOVE_AVERAGE_S:
+            if now - self.first_t >= MOVE_WINDOW_S:
                 self._quiet.append(power)
         elif len(self._quiet) >= 100:
             level = float(np.mean(self._quiet) + QUIET_SD * np.std(self._quiet))

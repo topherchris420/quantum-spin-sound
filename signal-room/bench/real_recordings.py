@@ -15,11 +15,16 @@ The recordings are other people's work and are not stored in this repository:
   ufmg       https://zenodo.org/records/23960575 (CC BY 4.0, Warley Fernandes
              Xavier). ESP32-S3, 40 MHz, 30 packets/s, a bedroom in Brazil:
              long empty recordings, and one of small movements in place.
+  mesh       https://zenodo.org/records/23574119, trials.tar (CC BY 4.0, Karim
+             Khamaisi and Bruno Rodrigues, University of St. Gallen). ESP32-S3,
+             8 boards, so 56 links at about 20 packets/s; a living room and a lab.
+             Reading the .zst files needs `pip install zstandard`.
 
     python bench/real_recordings.py presence PATH/data/presence
     python bench/real_recordings.py wallhack PATH/wallhack1.8k --export clips.json
     python bench/real_recordings.py edgesense PATH/edgesense-llm-dataset-v1/sessions
     python bench/real_recordings.py ufmg PATH/data/01_raw
+    python bench/real_recordings.py mesh PATH/trials
 
 Labels: 0 empty, 1 still, 2 moving. The first 8 s and last 3 s of every labelled
 block are not scored, following the presence dataset's author. Wallhack stores
@@ -35,12 +40,17 @@ a person sitting still; the phases spent walking back to the chair are not score
 UFMG uses the empty sessions its author marked valid that last 10 minutes or more
 (C, F, G, J, L), from the start of the controlled window. The first 60 s are the
 quiet time. Session E, small movements in place, follows the first 60 s of C.
+
+Mesh trials run empty, seated, walking, empty. Every one of the 56 links is scored
+as if it were the only sensor in the room, at 10 readings a second, with the first
+60 s of the first empty phase as the quiet time.
 """
 from __future__ import annotations
 
 import argparse
 import csv
 import inspect
+import io
 import json
 import sys
 from datetime import datetime
@@ -136,6 +146,36 @@ def load_ufmg(path):
     return np.concatenate([[0.0], np.cumsum(steps) / 1e6]), np.array(amps)
 
 
+def load_mesh(folder):
+    """One trial: {"sender>receiver": (seconds, amplitudes, labels)}."""
+    folder = Path(folder)
+    truth = {"empty_room": EMPTY, "occupied_static": STILL, "occupied_moving": MOVING}
+    phases = [json.loads(line) for line in (folder / "annotations.jsonl").read_text().splitlines()]
+    packed = folder / "raw" / "csi_raw.jsonl.zst"
+    if packed.exists():
+        import zstandard
+        lines = io.TextIOWrapper(zstandard.ZstdDecompressor().stream_reader(open(packed, "rb")), encoding="utf-8")
+    else:
+        lines = open(folder / "raw" / "csi_raw.jsonl", encoding="utf-8")
+    links = {}
+    with lines:
+        for line in lines:
+            row = json.loads(line)
+            if len(row["iq_data"]) == 52:
+                stamps, amps = links.setdefault(f"{row['tx_mac']}>{row['rx_mac']}", ([], []))
+                stamps.append(row["wall_ts"])
+                amps.append(np.array(row["iq_data"], dtype=np.int16))
+    out = {}
+    for name, (stamps, amps) in links.items():
+        order = np.argsort(stamps, kind="stable")
+        t, iq = np.array(stamps)[order], np.array(amps, dtype=np.float32)[order]
+        labels = np.full(len(t), UNSCORED)
+        for p in phases:
+            labels[(t >= p["start_ts"] - 1e-6) & (t < p["end_ts"] - 1e-6)] = truth[p["fine_label"]]
+        out[name] = t, np.hypot(iq[:, :, 0], iq[:, :, 1]), labels
+    return out
+
+
 def scored(t, labels, head=HEAD_S, tail=TAIL_S):
     """True where a frame is far enough from a label change to be scored."""
     keep = np.ones(len(t), bool)
@@ -152,11 +192,11 @@ def detector(quiet_s):
     return MotionDetector()
 
 
-def run(t, amps, labels, d=None, score_from=0.0, head=HEAD_S, tail=TAIL_S):
-    """Play the frames through the detector; one row per 1/30 s."""
+def run(t, amps, labels, d=None, score_from=0.0, head=HEAD_S, tail=TAIL_S, tick=TICK):
+    """Play the frames through the detector; one row per tick."""
     d = d or MotionDetector()
     keep, i, out = scored(t, labels, head, tail), 0, []
-    for now in np.arange(t[0], t[-1], TICK):
+    for now in np.arange(t[0], t[-1], tick):
         while i < len(t) and t[i] <= now:
             d.push(t[i], amps[i])
             i += 1
@@ -218,6 +258,25 @@ def ufmg_sets(root):
         np.concatenate([np.zeros(len(first[0]), int), np.full(len(t), MOVING)]), score_from=CALIBRATE_S)
 
 
+def mesh_link(job):
+    name, t, amps, labels = job
+    begin = t[labels == EMPTY][0]
+    keep = t >= begin
+    return name, run(t[keep], amps[keep], labels[keep], score_from=begin + CALIBRATE_S, tick=0.1)
+
+
+def mesh_sets(root):
+    """Links are independent, so they run side by side; the order is fixed."""
+    from concurrent.futures import ProcessPoolExecutor
+    with ProcessPoolExecutor() as pool:
+        for folder in sorted(Path(root).glob("T*")):
+            links = load_mesh(folder)
+            jobs = [(f"{folder.name[:5]} link {n:02d}", *links[k]) for n, k in enumerate(sorted(links))]
+            group = "living room" if "residence" in folder.name else "laboratory"
+            for name, rows in pool.map(mesh_link, jobs):
+                yield group, name, rows
+
+
 def presence_sets(root):
     root = Path(root)
     for group, pattern in (("development", "s*.csv"), ("other rooms and days", "test/*.csv"),
@@ -255,11 +314,11 @@ def report(sets):
             p[2] += v["onsets"]
             sessions.setdefault((group, k), []).append((v["share"], name))
         noticed.setdefault(group, []).extend(walks(rows))
-    print("\n| Recordings | Truth | Minutes | Time flagged as motion | Per-session range | Flag turned on |")
-    print("|---|---|---|---|---|---|")
+    print("\n| Recordings | Truth | Minutes | Time flagged as motion | Middle recording | Range | Flag turned on |")
+    print("|---|---|---|---|---|---|---|")
     for (group, k), (flagged, seconds, onsets) in sorted(pooled.items()):
         shares = [x for x, _ in sessions[group, k]]
-        print(f"| {group} | {names[k]} | {seconds / 60:.1f} | {100 * flagged / seconds:.1f}% | "
+        print(f"| {group} | {names[k]} | {seconds / 60:.1f} | {100 * flagged / seconds:.1f}% | {100 * np.median(shares):.0f}% | "
               f"{100 * min(shares):.0f}-{100 * max(shares):.0f}% | {onsets} times, {3600 * onsets / seconds:.0f} per hour |")
     for group, delays in noticed.items():
         seen = [d for d in delays if d is not None]
@@ -284,11 +343,11 @@ def export(path, all_rows, sessions):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("dataset", choices=("presence", "wallhack", "edgesense", "ufmg"))
+    ap.add_argument("dataset", choices=("presence", "wallhack", "edgesense", "ufmg", "mesh"))
     ap.add_argument("path")
     ap.add_argument("--export", help="write the typical and worst walking sessions as JSON for the replay")
     args = ap.parse_args()
     rows, sess = report({"presence": presence_sets, "wallhack": wallhack_sets,
-                         "edgesense": edgesense_sets, "ufmg": ufmg_sets}[args.dataset](args.path))
+                         "edgesense": edgesense_sets, "ufmg": ufmg_sets, "mesh": mesh_sets}[args.dataset](args.path))
     if args.export:
         export(args.export, rows, sess)

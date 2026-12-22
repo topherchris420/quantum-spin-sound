@@ -1,4 +1,5 @@
 """Tests for bench/real_recordings.py on tiny made-up files; no downloads."""
+import json
 import sys
 import tempfile
 import unittest
@@ -65,6 +66,19 @@ class RealRecordingTests(unittest.TestCase):
         t, amps = rr.load_ufmg(self.root / "session_C_empty_1.csv")
         self.assertEqual((len(t), amps.shape[1]), (50, 4))
         self.assertAlmostEqual(t[-1] - t[0], 4.9)
+
+    def test_mesh_trial_splits_links_and_labels_phases(self):
+        folder = self.root / "T1_lab"
+        (folder / "raw").mkdir(parents=True)
+        (folder / "annotations.jsonl").write_text("".join(json.dumps(dict(start_ts=a, end_ts=b, fine_label=c)) + "\n" for a, b, c in (
+            (100, 102, "empty_room"), (103, 105, "occupied_static"), (106, 108, "occupied_moving"))))
+        (folder / "raw" / "csi_raw.jsonl").write_text("".join(json.dumps(dict(
+            wall_ts=100 + k / 10, tx_mac=tx, rx_mac="B", iq_data=[[3, 4]] * 52)) + "\n" for k in range(80) for tx in "AC"))
+        links = rr.load_mesh(folder)
+        self.assertEqual(sorted(links), ["A>B", "C>B"])
+        t, amps, labels = links["A>B"]
+        self.assertEqual(amps.shape, (80, 52))
+        self.assertEqual([int((labels == k).sum()) for k in (rr.EMPTY, rr.STILL, rr.MOVING, rr.UNSCORED)], [20, 20, 20, 20])
 
     def test_walks_are_counted_and_timed(self):
         rows = [(k, 2 if 10 <= k < 20 or 30 <= k < 40 else 1, True, 13 <= k < 22, 0.0) for k in range(50)]

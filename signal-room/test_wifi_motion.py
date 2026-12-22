@@ -73,6 +73,16 @@ class MovementFlagTests(unittest.TestCase):
         self.assertLess(d.state(61)["trigger"], 0.08)
         self.assertGreater(np.mean(feed(d, 30, 50, 0.13, start=61)[150:]), 0.95)
 
+    def test_slow_changes_count_as_movement(self):
+        rng, d, flags = np.random.default_rng(5), w.MotionDetector(), []
+        phase = np.linspace(0, 6, 52)
+        for k in range(100 * 50):
+            t, sway = k / 50, 0.08 if k >= 70 * 50 else 0.0      # one sway every 4 s
+            d.push(t, 20 * (1 + sway * np.sin(2 * np.pi * t / 4 + phase) + 0.05 * rng.standard_normal(52)))
+            flags.append(d.evaluate(t)["moving"])
+        self.assertLess(np.mean(flags[60 * 50:70 * 50]), 0.01)
+        self.assertGreater(np.mean(flags[75 * 50:]), 0.95)
+
     def test_movement_in_the_first_minute_keeps_the_fixed_trigger(self):
         d = w.MotionDetector()
         flags = feed(d, 61, 50, 0.3)
