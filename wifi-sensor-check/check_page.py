@@ -65,9 +65,9 @@ def main(executable):
             # play, scrub and pick by keyboard
             page.locator("#play").focus()
             page.keyboard.press("Enter")
-            page.wait_for_timeout(300)
+            page.wait_for_function("document.getElementById('seek').value > 0")
             page.keyboard.press("Enter")
-            assert float(page.locator("#seek").input_value()) > 0
+            expect(page.locator("#play")).to_have_text("Play")
             page.locator(".strip").nth(1).focus()
             page.keyboard.press("Enter")
             expect(page.locator(".strip").nth(1)).to_have_attribute("aria-pressed", "true")
