@@ -60,8 +60,8 @@ def load_wallhack(path):
     with open(path, encoding="utf-8", errors="ignore", newline="") as fh:
         for row in csv.DictReader(fh):
             parsed = parse_esp32_line(f"CSI_DATA,,,{row['rssi']},{row['data']}")
-            if parsed is None:
-                continue
+            if parsed is None or (amps and len(parsed[0]) != len(amps[0])):
+                continue                # damaged packet
             stamps.append(int(row["local_timestamp"]))
             amps.append(parsed[0])
             labels.append(MOVING if int(row["class"]) else EMPTY)

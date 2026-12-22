@@ -33,7 +33,8 @@ class RealRecordingTests(unittest.TestCase):
         path = self.root / "w1.csv"
         data = ",".join(["3", "4"] * 64)
         stamps = [2**31 - 10000, -2**31, -2**31 + 10000]
-        path.write_text("rssi,local_timestamp,data,class\n" + "".join(f'-50,{s},"[{data}]",2\n' for s in stamps))
+        path.write_text("rssi,local_timestamp,data,class\n" + "".join(f'-50,{s},"[{data}]",2\n' for s in stamps)
+                        + '-50,-2147463648,"[3,4,3,4]",2\n')      # a damaged packet is skipped
         t, amps, labels = rr.load_wallhack(path)
         np.testing.assert_allclose(t, [0, .01, .02])
         self.assertTrue(np.allclose(amps, 5))
