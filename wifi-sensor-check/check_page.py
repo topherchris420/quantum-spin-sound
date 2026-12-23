@@ -72,6 +72,30 @@ def main(executable):
             page.keyboard.press("Enter")
             expect(page.locator(".strip").nth(1)).to_have_attribute("aria-pressed", "true")
 
+            # a missed walk can be watched on its own, and a finished recording says how it went
+            page.locator("#back").click()
+            expect(page.locator("#miss")).to_have_text("Watch a missed walk")
+            expect(page.locator("#alarm")).to_be_hidden()
+            page.locator("#miss").click()
+            expect(page.locator("#miss")).to_have_text("Next missed walk")
+            expect(page.locator("#call")).to_have_text("Missed", timeout=20000)
+            expect(page.locator("#play")).to_have_text("Play", timeout=20000)      # stops after that walk
+            page.locator(".strip").nth(0).click()
+            page.locator("#seek").fill("995")
+            page.locator("#play").click()
+            expect(page.locator("#play")).to_have_text("Play again", timeout=20000)
+            expect(page.locator("#call")).to_have_text("1 of 3")
+            expect(page.locator("#sum")).to_have_text("walks noticed")
+            expect(page.locator("#words")).to_be_hidden()
+            page.locator(".strip").nth(10).click()
+            expect(page.locator("#words")).to_be_visible()
+            noisy = recording("e" * 40, "0" * 10 + "1" * 5 + "0" * 25)
+            give(noisy=noisy)
+            expect(page.locator("#alarm")).to_have_text("Watch a false alarm")
+            expect(page.locator("#miss")).to_be_hidden()
+            give(kitchen=good, hall_2=good.replace("30,walking,0", "30,walking,1"))
+            expect(page.locator("#code")).to_have_text(one)
+
             # the report
             page.fill("#sensor", "<b>Node</b> & 1")
             with page.expect_download() as got:
@@ -139,11 +163,19 @@ def main(executable):
                 expect(page.locator("#play")).to_have_text("Pause", timeout=60000)   # plays itself once
                 page.locator("#play").click()
                 expect(page.locator("#play")).to_have_text("Play")
+                # verdict, room, chart and buttons share one screen
+                page.evaluate("document.getElementById('look').scrollIntoView()")
+                box = page.locator("#look").bounding_box()
+                assert box["y"] >= 60 and box["y"] + box["height"] <= 641, box
+                page.evaluate("document.getElementById('field').scrollIntoView({block: 'center'})")
+                expect(page.locator("#ends .tag").first).to_have_css("opacity", "1", timeout=60000)
                 assert not page.evaluate("document.documentElement.classList.contains('flat')")
             else:
                 assert page.evaluate("document.documentElement.classList.contains('flat')")
                 expect(page.locator(".cap h2").first).to_be_visible()
                 expect(page.locator("#room")).to_be_hidden()
+                expect(page.locator("#field")).to_be_hidden()
+                expect(page.locator("#curve")).to_be_visible()
                 page.locator("#play").click()
                 expect(page.locator("#play")).to_have_text("Pause")
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "page scrolls sideways"

@@ -12,26 +12,31 @@ const sample = packed.recordings.map(r => {
   const truth = unrun(r.truth), step = packed.step;
   return {name: r.name, t: truth.map((_, i) => i * step), hold: truth.map(() => step), truth, sensor: unrun(r.on), score: [...r.score].map(c => LEVELS.indexOf(c) / 63 * packed.top), step, gap: 0, notes: [], length: truth.length * step};
 });
+{ const r = sample[1], from = 60 / packed.step, part = r.score.slice(from, from + 90 / packed.step); Motion.read(part.map(v => Math.min(1, v / 2.6))); }        // a minute and a half, for the drawing
 const SAMPLE_SETTINGS = {trigger: null, skipAfter: 3, skipBefore: 0};
 
 // ---- state -----------------------------------------------------------------
-let recs, first, now, isSample, hashes, result, curve = [], chosen = 0, at = 0, playing = null, showAll = false, waiting = null;
+let recs, first, now, isSample, hashes, result, curve = [], chosen = 0, at = 0, playing = null, ended = false, visits = {miss: -1, alarm: -1}, land = null, showAll = false, waiting = null;
 const changed = () => ['trigger', 'skipAfter', 'skipBefore'].some(k => now[k] !== first[k]);
 function use(list, settings, fromSample, sums) {
   stop(); recs = list; first = {...settings}; now = {...settings}; isSample = fromSample; hashes = sums; showAll = list.length <= 16;
   chosen = fromSample ? 1 : Math.max(0, recs.findIndex(r => r.truth.includes(WALKING))); at = 0;
-  curve = Engine.sweep(recs, now);
+  curve = Engine.sweep(recs, now); land = blocks(); visits = {miss: -1, alarm: -1};
   $('after').value = now.skipAfter; $('before').value = now.skipBefore;
   render();
 }
-function render() {
+/** With quick, as the slider moves, the lists and drawings further up the page wait until it rests. */
+let later = 0;
+function render(quick) {
+  clearTimeout(later);
   result = Engine.score(recs, {...now, tuned: changed()});
-  heading(); facts(); wall(); look(); proof(); tune(); pile(); code();
+  heading(); facts(); proof(); tune(); code();
+  const rest = () => { wall(); look(); events(); pile(); }; if (quick) later = setTimeout(rest, 160); else rest();
 }
 
 function heading() {
   $('what').textContent = isSample ? 'Our own detector, tested the same way' : `${plural(recs.length, 'recording')}, ${span(result.length)}`;
-  $('about').textContent = isSample ? 'Fifteen real recordings from two homes. It misses most walking in the first home, which is why testing matters. Your recordings will replace these.' : [...new Set(recs.flatMap(r => r.notes))].join(' ') || 'Read without any problems.';
+  $('about').textContent = isSample ? 'Fifteen real recordings from two homes. It misses most walking in the first home, which is why testing matters. Yours will replace these.' : [...new Set(recs.flatMap(r => r.notes))].join(' ') || 'Read without any problems.';
   $('back').hidden = isSample;
 }
 function facts() {
@@ -50,7 +55,7 @@ function summary(p) {
 function wall() {
   const shown = showAll ? recs.length : 14;
   $('wall').replaceChildren(...recs.slice(0, shown).map((r, i) => {
-    const b = make('button', {className: 'strip', type: 'button', onclick: () => { stop(); chosen = i; at = 0; mark(); look(); $('look').scrollIntoView({block: 'nearest'}); }},
+    const b = make('button', {className: 'strip', type: 'button', onclick: () => { stop(); chosen = i; at = 0; ended = false; mark(); look(); if (innerWidth <= 1100) $('look').scrollIntoView({block: 'start'}); }},
       make('span', {className: 'n', textContent: r.name, title: r.name}), make('canvas'), make('span', {className: 'r', textContent: summary(result.parts[i])}));
     b.setAttribute('aria-pressed', i === chosen);
     return b;
@@ -64,7 +69,7 @@ const mark = () => [...$('wall').children].forEach((b, i) => b.setAttribute('ari
 let ink = {};
 function colors() {
   const probe = make('i', {hidden: false}); probe.style.cssText = 'position:absolute;visibility:hidden'; document.body.append(probe);
-  for (const k of ['bg', 'ink', 'soft', 'line', 'hit', 'miss', 'false', 'still', 'wave']) { probe.style.color = `var(--${k})`; ink[k] = getComputedStyle(probe).color; }
+  for (const k of ['bg', 'ink', 'soft', 'line', 'well', 'hit', 'miss', 'false', 'still', 'wave']) { probe.style.color = `var(--${k})`; ink[k] = getComputedStyle(probe).color; }
   probe.remove(); Motion.colors(ink);
 }
 function surface(c) {
@@ -86,6 +91,7 @@ function stretches(r, on) {
 }
 function lanes(g, w, top, h, r, on) {
   const x = t => t / r.length * w, half = h * .42, miss = hatch(g);
+  g.save(); g.globalAlpha = .45; g.fillStyle = ink.line; g.fillRect(0, top, w, h); g.restore();       // recorded, even where nothing happened
   for (const [n, v, a, b] of stretches(r, on)) {
     const wide = Math.max(x(b) - x(a), v === 'false' ? 2 : 1);
     g.fillStyle = v === 'miss' ? miss : ink[v];
@@ -95,40 +101,66 @@ function lanes(g, w, top, h, r, on) {
 }
 const paintWall = () => [...$('wall').children].forEach((b, i) => { const [g, w, h] = surface(b.querySelector('canvas')); lanes(g, w, 0, h, recs[i], result.parts[i].on); });
 
-function look() { $('which').textContent = recs[chosen].name; $('seek').value = 0; place(at); }
+function look() { $('which').textContent = recs[chosen].name; $('seek').value = 0; ended ? finish() : place(at); }
 function trace() {
-  const [g, w, h] = surface($('trace')), r = recs[chosen], on = result.parts[chosen].on, x = t => t / r.length * w, bars = r.score ? 46 : 96, base = h - bars - 16;
+  const [g, w, h] = surface($('trace')), r = recs[chosen], on = result.parts[chosen].on, x = t => t / r.length * w, bars = r.score ? Math.min(40, h * .32) : h * .7, base = h - bars - 10;
   if (r.score) {
     const level = now.trigger ?? (isSample ? 1 : null), top = Math.max(...r.score.reduce((m, v) => v > m[0] ? [v] : m, [0]), (level || 0) * 1.3) || 1, y = v => base - v / top * (base - 6);
-    if (level) { g.strokeStyle = ink.miss; g.setLineDash([6, 5]); g.beginPath(); g.moveTo(0, y(level)); g.lineTo(w, y(level)); g.stroke(); g.setLineDash([]); g.fillStyle = ink.miss; g.font = '700 14px Familjen, Arial'; g.textAlign = 'right'; g.fillText('Trigger', w - 4, Math.max(y(level) - 6, 13)); g.textAlign = 'left'; }
+    if (level) { g.strokeStyle = ink.miss; g.setLineDash([6, 5]); g.beginPath(); g.moveTo(0, y(level)); g.lineTo(w, y(level)); g.stroke(); g.setLineDash([]); g.fillStyle = ink.miss; g.font = '700 14px Familjen, Arial'; g.textAlign = 'right'; g.textAlign = 'left'; }
     g.strokeStyle = ink.ink; g.lineWidth = 1.5; g.lineJoin = 'round'; g.beginPath();
     const every = Math.max(1, Math.floor(r.t.length / (w * 2)));
     for (let i = 0; i < r.t.length; i += every) { let v = 0; for (let k = i; k < Math.min(i + every, r.t.length); k++) v = Math.max(v, r.score[k]); g.lineTo(x(r.t[i]), y(v)); }
     g.stroke();
+    if (level) { g.font = '700 15px Familjen, Arial'; g.textAlign = 'right'; g.lineWidth = 5; g.strokeStyle = ink.well; const up = Math.max(y(level) - 6, 13); g.strokeText('Trigger', w - 4, up); g.fillStyle = ink.miss; g.fillText('Trigger', w - 4, up); g.textAlign = 'left'; }
   }
   lanes(g, w, h - bars, bars, r, on);
   g.fillStyle = ink.miss; g.fillRect(Math.min(x(at), w - 2), 0, 2, h);
 }
 function place(t) {
-  const r = recs[chosen], on = result.parts[chosen].on; at = Math.min(Math.max(t, 0), r.length);
+  ended = false; const r = recs[chosen], on = result.parts[chosen].on; at = Math.min(Math.max(t, 0), r.length);
   let i = 0, j = r.t.length - 1; while (i < j) { const m = (i + j + 1) >> 1; r.t[m] <= at ? i = m : j = m - 1; }
   const k = r.truth[i], said = on[i], two = n => String(Math.floor(n)).padStart(2, '0'), stamp = s => `${Math.floor(s / 60)}:${two(s % 60)}`;
-  $('clock').textContent = `${stamp(at)} of ${stamp(r.length)}`; $('truth').textContent = NAMES[k]; $('said').textContent = said ? 'Motion' : 'No motion';
-  const call = k === UNKNOWN ? ['', 'soft'] : k === WALKING ? said ? ['Caught', 'hit'] : ['Missed', 'miss'] : said ? [k === EMPTY ? 'False alarm' : 'Motion with nobody walking', 'false'] : ['Right', 'ink'];
+  $('clock').textContent = `${stamp(at)} of ${stamp(r.length)}${playing && speed > 1.05 ? `, ${Math.round(speed)} times faster` : ''}`; $('sum').hidden = true; $('words').hidden = false; $('truth').textContent = NAMES[k]; $('said').textContent = said ? 'Motion' : 'No motion';
+  const call = k === UNKNOWN ? ['', 'soft'] : k === WALKING ? said ? ['Caught', 'hit'] : ['Missed', 'miss'] : said ? [k === EMPTY ? 'False alarm' : 'Motion with nobody walking', 'false'] : ['Correct', 'ink'];
   $('call').textContent = call[0]; $('call').style.color = `var(--${call[1]})`;
   $('seek').value = at / r.length * 1000; $('seek').setAttribute('aria-valuetext', `${stamp(at)}. Really ${NAMES[k]}. Sensor says ${said ? 'motion' : 'no motion'}. ${call[0]}`);
   let walked = 0; for (let q = 0; q < r.t.length && r.t[q] <= at; q++) if (r.truth[q] === WALKING) walked += Math.min(r.hold[q], at - r.t[q]);
   Motion.room({what: WORDS[k], on: said, walked, level: r.score ? r.score[i] / (now.trigger ?? 1) : 0, playing: !!playing});
   trace();
 }
-function stop() { if (playing) cancelAnimationFrame(playing); playing = null; $('play').textContent = 'Play'; Motion.pause(); }
-Motion.ready = () => { if (!playing && at === 0) $('play').click(); };
+/** At the end, say how this recording went instead of stopping on its last second. */
+function finish() {
+  place(recs[chosen].length); ended = true; const p = result.parts[chosen], seen = p.walks.filter(w => w.delay != null).length;
+  const [text, more, tone] = p.walks.length ? [`${seen} of ${p.walks.length}`, 'walks noticed', seen === p.walks.length ? 'hit' : 'miss'] : p.time[EMPTY][1] ? [String(p.alarms[EMPTY]), p.alarms[EMPTY] === 1 ? 'false alarm' : 'false alarms', p.alarms[EMPTY] ? 'false' : 'hit'] : ['Done', summary(p), 'ink'];
+  $('call').textContent = text; $('call').style.color = `var(--${tone})`; $('sum').textContent = more; $('sum').hidden = false; $('words').hidden = true; Motion.room({what: '', on: 0, walked: 0, level: 0, playing: false});
+}
+let speed = 1;
+function stop() { if (playing) cancelAnimationFrame(playing); playing = null; $('play').textContent = ended ? 'Play again' : 'Play'; Motion.pause(); }
+function play(from, to, rate) {
+  stop(); speed = rate; at = from; let last = performance.now(); const end = recs[chosen].length;
+  const tick = t => { const next = at + Math.max(0, t - last) / 1000 * speed; last = t; if (next < to) { playing = requestAnimationFrame(tick); return place(next); } playing = null; if (to >= end) finish(); else place(to); stop(); };
+  playing = requestAnimationFrame(tick); $('play').textContent = 'Pause';
+}
+Motion.ready = () => { if (!playing && at === 0 && !ended) $('play').click(); };
 $('play').onclick = () => {
-  Motion.ready = null; if (playing) return stop();
-  const r = recs[chosen], speed = Math.max(1, r.length / 25); if (at >= r.length - .01) at = 0;
-  let last = performance.now(); $('play').textContent = 'Pause';
-  const tick = t => { place(at + (t - last) / 1000 * speed); last = t; at >= r.length ? stop() : playing = requestAnimationFrame(tick); };
-  playing = requestAnimationFrame(tick);
+  Motion.ready = null; if (playing) { stop(); return place(at); }
+  const end = recs[chosen].length; play(at >= end - .01 ? 0 : at, end, Math.max(1, end / 25));
+};
+/** Every missed walk and every false alarm, so each can be watched on its own. */
+let found = {miss: [], alarm: []};
+function events() {
+  found = {miss: [], alarm: []};
+  result.parts.forEach((p, i) => {
+    for (const w of p.walks) if (w.delay == null) found.miss.push([i, w.start, w.end]);
+    const r = recs[i]; if (p.alarms[EMPTY]) for (let a = 0, b; a < r.t.length; a = b) { b = a + 1; if (!p.on[a] || r.truth[a] !== EMPTY) continue; while (b < r.t.length && p.on[b] && r.truth[b] === EMPTY) b++; found.alarm.push([i, r.t[a], r.t[b - 1] + r.hold[b - 1]]); }
+  });
+  for (const k of ['miss', 'alarm']) { visits[k] = -1; $(k).hidden = !found[k].length; }
+  tell();
+}
+const tell = () => { for (const [k, one] of [['miss', 'missed walk'], ['alarm', 'false alarm']]) $(k).textContent = visits[k] < 0 || found[k].length < 2 ? `Watch a ${one}` : `Next ${one}`; };
+for (const k of ['miss', 'alarm']) $(k).onclick = () => {
+  Motion.ready = null; visits[k] = (visits[k] + 1) % found[k].length; const [i, a, b] = found[k][visits[k]]; stop(); ended = false; chosen = i; mark(); $('which').textContent = recs[i].name; tell();
+  const from = Math.max(0, a - 2), to = Math.min(recs[i].length, b + 1.5); place(from); play(from, to, Math.max(1, (to - from) / 7));
 };
 $('seek').oninput = e => { stop(); place(e.target.value / 1000 * recs[chosen].length); };
 { const c = $('trace'), go = e => { stop(); const b = c.getBoundingClientRect(); place((e.clientX - b.left) / b.width * recs[chosen].length); };
@@ -155,10 +187,24 @@ function tune() {
   const usable = curve.length > 0; $('tune').hidden = !usable; if (!usable) return;
   const level = now.trigger ?? (isSample ? 1 : null), near = level == null ? null : curve.reduce((b, c, i) => Math.abs(c.trigger - level) < Math.abs(curve[b].trigger - level) ? i : b, 0);
   if (near != null) $('trigger').value = near + 1;
+  shade(level);
   $('tv').textContent = now.trigger == null ? isSample ? 'as tested' : 'your sensor’s own answers' : isSample ? `${trim(now.trigger)} times the tested one` : trim(now.trigger);
   $('tnote').textContent = changed() ? 'You’ve changed the settings after seeing the results, so this is tuning now, not a test.' : '';
-  $('reset').disabled = !changed();
+  $('reset').hidden = !changed();
   drawCurve();
+}
+/** The strongest reading in each stretch of each recording, for the 3D field. */
+function blocks() {
+  const list = recs.map((r, i) => [r, i]).filter(([r]) => r.score).slice(0, 16), n = innerWidth < 700 ? 90 : 150; if (!list.length) return null;
+  const rows = list.map(([r, i]) => { const values = new Array(n).fill(0), ends = new Array(n + 1).fill(r.t.length); for (let k = 0, j = 0; k < r.t.length; k++) { const b = Math.min(n - 1, Math.floor(r.t[k] / r.length * n)); while (j <= b) ends[j++] = k; if (r.truth[k] !== UNKNOWN) values[b] = Math.max(values[b], r.score[k]); } return {r, i, values, ends, states: new Array(n).fill('quiet')}; });
+  const all = rows.flatMap(r => r.values).sort((a, b) => a - b), usable = recs.filter(r => r.score).length;
+  return {rows, peak: Math.max(all[Math.floor(all.length * .985)] || 0, curve.at(-1)?.trigger || 0) || 1, usable};
+}
+function shade(level) {
+  if (!land) return;
+  for (const {r, i, ends, states} of land.rows) { const on = result.parts[i].on; for (let j = 0; j < states.length; j++) { let hit = 0, miss = 0, wrong = 0, fine = 0; for (let k = ends[j]; k < ends[j + 1]; k++) if (r.truth[k] === WALKING) on[k] ? hit++ : miss++; else if (r.truth[k] !== UNKNOWN) on[k] ? wrong++ : fine++; states[j] = hit || miss ? hit >= miss ? 'hit' : 'miss' : wrong ? 'false' : fine ? 'quiet' : 'skip'; } }
+  Motion.field(land.rows, land.peak, level, [land.rows[0].r.name, land.rows.at(-1).r.name]);
+  $('rows').textContent = `Each row is a recording, the first one in front${land.usable > land.rows.length ? ` (${land.rows.length} of ${land.usable} shown)` : ''}. Taller blocks are stronger readings, and flat gaps aren’t scored. Drag to turn it.`;
 }
 function drawCurve() {
   const svg = $('curve'), w = svg.clientWidth, h = svg.clientHeight; if (!w) return;
@@ -171,11 +217,12 @@ function drawCurve() {
     + text(46, 14, 'Walking caught', 'font-weight="bold"') + text(w - 16, h - 5, 'Motion with nobody walking', 'font-weight="bold" text-anchor="end"')
     + `<polyline fill="none" stroke="${dark}" stroke-width="2.5" stroke-linejoin="round" points="${curve.map(c => `${x(c.flagged)},${y(c.caught)}`).join(' ')}"/><circle cx="${x(Math.min(here.flagged, max))}" cy="${y(here.caught)}" r="9" fill="var(--miss)" stroke="${dark}" stroke-width="3"/>`;
 }
-$('trigger').oninput = e => { stop(); now.trigger = curve[e.target.value - 1].trigger; render(); };
+$('trigger').oninput = e => { stop(); now.trigger = curve[e.target.value - 1].trigger; render(true); };
+$('trigger').onchange = () => render();
 $('reset').onclick = () => { stop(); now = {...first}; $('after').value = now.skipAfter; $('before').value = now.skipBefore; render(); };
 for (const [id, key] of [['after', 'skipAfter'], ['before', 'skipBefore']]) $(id).onchange = e => {
   const v = Number(e.target.value.replace(',', '.')); if (!(v >= 0 && v <= 600)) { e.target.value = now[key]; return; }
-  now[key] = v; curve = Engine.sweep(recs, now); render();
+  now[key] = v; curve = Engine.sweep(recs, now); land = blocks(); render();
 };
 
 // ---- files -----------------------------------------------------------------
@@ -224,7 +271,7 @@ async function code() {
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 function report() {
   const s = result, light = {ink: '#171713', hit: '#2f6f4f', miss: '#b3402a', false: '#8a5a00', still: '#8f8b7c', line: '#b9b5a6'};
-  const strip = (r, on) => `<svg viewBox="0 0 1000 30" preserveAspectRatio="none" width="100%" height="30">${stretches(r, on).map(([n, v, a, b]) => { const x = a / r.length * 1000, w = Math.max((b - a) / r.length * 1000, 1); return `<rect x="${x.toFixed(1)}" y="${n ? 17 : v === 'still' ? 5 : 0}" width="${w.toFixed(1)}" height="${n ? 13 : v === 'still' ? 3 : 13}" fill="${v === 'miss' ? 'url(#h)' : light[v]}"/>`; }).join('')}</svg>`;
+  const strip = (r, on) => `<svg viewBox="0 0 1000 30" preserveAspectRatio="none" width="100%" height="30"><rect width="1000" height="30" fill="#f1efe9"/>${stretches(r, on).map(([n, v, a, b]) => { const x = a / r.length * 1000, w = Math.max((b - a) / r.length * 1000, 1); return `<rect x="${x.toFixed(1)}" y="${n ? 17 : v === 'still' ? 5 : 0}" width="${w.toFixed(1)}" height="${n ? 13 : v === 'still' ? 3 : 13}" fill="${v === 'miss' ? 'url(#h)' : light[v]}"/>`; }).join('')}</svg>`;
   const item = x => `<li>${esc(x.text)}</li>`, sensor = $('sensor').value.trim(), tester = $('tester').value.trim(), cell = (p, k) => p.time[k][1] ? pct(share(p, k)) : '';
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(sensor || 'Wi-Fi sensor')}: test report</title><style>body{margin:0;background:#fff;color:#171713;font:16px/1.5 Arial,sans-serif}main{max-width:900px;margin:auto;padding:36px 20px 60px}h1{font-size:38px;letter-spacing:-.03em;line-height:1.08;margin:0 0 8px}h2{font-size:24px;letter-spacing:-.02em;margin:36px 0 8px}.b{border:3px solid #171713;padding:12px 16px;margin:20px 0}.t{border-color:#b3402a}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}td,th{border-bottom:1px solid #b9b5a6;padding:7px 8px 7px 0;text-align:left;vertical-align:top}.w{overflow-x:auto}li{margin:6px 0}svg{display:block;margin:4px 0 14px}code{overflow-wrap:anywhere;font-size:13px}@media print{.r{break-inside:avoid}}</style></head><body><svg width="0" height="0" style="position:absolute"><pattern id="h" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="3" height="6" fill="#b3402a"/></pattern></svg><main>
 <h1>${esc(sensor || 'Wi-Fi motion sensor')}</h1><p>${tester ? `Tested by ${esc(tester)}. ` : ''}Report made ${new Date().toLocaleDateString(undefined, {dateStyle: 'long'})}. ${plural(recs.length, 'recording')}, ${span(s.length)}.</p>

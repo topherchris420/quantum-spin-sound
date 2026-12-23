@@ -27,7 +27,9 @@ It can't tell whether the truth column is right, or whether someone picked only 
 
 ## Working on it
 
-The parts live in `src/`. `npm ci && npm run build` puts them together as `index.html`, one file that works offline; don't edit that one by hand. `src/scene.js` draws the 3D sensor and room with three.js. Without WebGL the page shows words and charts instead, and with reduced motion nothing moves by itself.
+The parts live in `src/`. `npm ci && npm run build` puts them together as `index.html`, one file that works offline; don't edit that one by hand. `src/scene.js` draws three 3D scenes with three.js: the sensor that comes apart, the room that replays a recording, and the field of readings behind the trigger slider. `src/motion.js` ties them to scrolling, and `src/app.js` to the results. Without WebGL the page shows words and charts instead, and with reduced motion nothing moves by itself.
+
+The bars on the processor board are a minute and a half of the sample recording “Home, walks 2”. In the field, each block is the strongest scored reading in its stretch of time, and its color comes from the scoring, not from the drawing.
 
 `npm test` tests the scoring. `python check_page.py /path/to/chrome` tests the page and needs Playwright. `make_samples.py` rebuilds the sample, which the build puts in the page.
 
