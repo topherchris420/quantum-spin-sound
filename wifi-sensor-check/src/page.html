@@ -5,35 +5,41 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <!-- 3D: three.js (MIT, threejs.org/license). Type: Familjen Grotesk (SIL Open Font License 1.1). -->
 <style>{{style}}</style></head><body>
-<header><div class="in"><span>Vers3Dynamics</span><button class="btn" id="choose2" type="button">Test my recordings</button></div></header>
+<header><div class="in"><a href="https://vers3dynamics.com">Vers3Dynamics</a><button class="btn" id="choose2" type="button">Test my recordings</button></div></header>
 <main>
 <section class="apart" id="apart" aria-label="What’s inside a Wi-Fi motion sensor"><div class="stage" id="stage"><canvas id="device" aria-hidden="true"></canvas><div id="tags" aria-hidden="true"></div>
 <div class="hero"><h1>See what your Wi-Fi motion sensor misses</h1><p>Give it recordings from your sensor. It marks every walk caught, every walk missed and every false alarm, then tells you what the results don’t prove yet.</p>
 <div class="row"><button class="btn" id="choose" type="button">Choose recordings</button><button class="link" id="example" type="button">Save an example file</button></div><input type="file" id="files" multiple accept=".csv,.tsv,.txt,text/csv,text/plain" hidden aria-label="Recordings">
 <p class="small">Files stay on your computer. This page is locked so it can’t send them anywhere.</p></div>
 <div class="cap"><h2>The antenna hears the room</h2><p>Wi-Fi reaches it straight on and off every wall. Someone walking changes those paths. Where they barely change, a walk can go unseen.</p></div>
-<div class="cap"><h2>The radio needs packets</h2><p>It can only measure Wi-Fi that arrives. In one of our own tests, only about a quarter of the time had enough packets to judge.</p></div>
-<div class="cap"><h2>The processor draws the line</h2><p>It decides how much change counts as motion. Set that too high and it misses walks. Too low and an empty room sets it off.</p></div>
+<div class="cap"><h2>The radio needs packets</h2><p>It can only judge a moment if enough Wi-Fi arrives in it. In one of our own tests, that was about a quarter of the time.</p></div>
+<div class="cap"><h2>The processor draws the line</h2><p>Readings above the trigger count as motion. Set it too high and walks go unseen. Too low and an empty room sets it off.</p></div>
 <div class="cap"><h2>None of that shows from outside</h2><p>So don’t judge the box. Test what it says against what really happened.</p></div>
-<span class="drawn">A typical sensor, drawn to explain</span></div></section>
+<div class="foot"><ol id="steps" aria-hidden="true"><li></li><li></li><li></li><li></li></ol><span class="drawn">A typical sensor, drawn to explain. The processor’s readings are from our sample.</span></div></div></section>
 <div class="in gate" aria-live="polite"><div id="problems" hidden></div>
 <form id="ask" hidden><h3>What trigger does your sensor use?</h3><p>Your files hold readings rather than yes-or-no answers. Set the trigger before you see any results, so this counts as a test.</p><div class="row"><label for="first">Motion when the reading is at least</label><input id="first" inputmode="decimal" style="max-width:150px" autocomplete="off"><button class="btn">Score it</button></div><p id="askwhy" class="small"></p></form></div>
 
 <section class="bench" id="bench" aria-label="Results"><div class="in">
 <div class="title"><div><h2 id="what"></h2><p id="about"></p></div><button class="btn alt" id="back" type="button" hidden>Show the sample again</button></div>
 <div class="facts" id="facts"></div>
-<div class="look" id="look"><div class="scene"><canvas id="room" role="img" aria-label="A room that acts out the chosen recording. The words beside it say the same."></canvas>
-<div class="over-l"><h3 id="which"></h3><span id="clock"></span><b id="call"></b><div class="said"><span>Really: <b id="truth"></b></span><span>Sensor: <b id="said"></b></span></div></div><div class="over-r"><button class="btn" id="play" type="button">Play</button></div></div>
-<div class="under"><canvas id="trace" role="img" aria-label="The chosen recording, enlarged"></canvas><label class="small" for="seek">Move through the recording</label><input type="range" id="seek" min="0" max="1000" value="0"></div></div>
-<div class="key"><span><i class="k1"></i>Someone walking</span><span><i class="k5"></i>Someone sitting still</span><span><i class="k2"></i>Caught</span><span><i class="k3"></i>Missed</span><span><i class="k4"></i>Motion with nobody walking</span></div>
-<div class="wall" id="wall"></div><button class="link" id="more" type="button" hidden></button>
+<div class="desk">
+<div class="show"><div class="look" id="look"><div class="scene"><canvas id="room" role="img" aria-label="A room that acts out the chosen recording. The words beside it say the same."></canvas>
+<div class="over-l"><h3 id="which"></h3><b id="call"></b><p id="sum" hidden></p><div class="said" id="words"><span>Really: <b id="truth"></b></span><span>Sensor: <b id="said"></b></span></div></div></div>
+<div class="under"><canvas id="trace" role="img" aria-label="The chosen recording, enlarged"></canvas><input type="range" id="seek" min="0" max="1000" value="0" aria-label="Move through the recording">
+<div class="row"><button class="btn" id="play" type="button">Play</button><button class="btn alt" id="miss" type="button" hidden></button><button class="btn alt" id="alarm" type="button" hidden></button><span id="clock"></span></div></div></div>
+<div class="key"><span><i class="k1"></i>Someone walking</span><span><i class="k5"></i>Someone sitting still</span><span><i class="k2"></i>Caught</span><span><i class="k3"></i>Missed</span><span><i class="k4"></i>Motion with nobody walking</span></div></div>
+<div class="list"><h3>Every recording</h3><div class="wall" id="wall"></div><button class="link" id="more" type="button" hidden></button></div>
+</div>
 </div></section>
 
 <section class="in proof"><div><h2>What this shows</h2><ul id="can"></ul></div><div><h2>What you can’t say yet</h2><ul id="cannot"></ul></div></section>
 
-<section class="tune" id="tune"><div class="in"><div><h2>What if the trigger were lower?</h2><p>A lower trigger catches more walking and raises more false alarms. Move it and everything above changes with it.</p>
-<div class="set"><label for="trigger">Trigger: <output id="tv" for="trigger"></output></label><input type="range" id="trigger" min="1" max="40" step="1"></div><p id="tnote" aria-live="polite"></p><p><button class="btn alt" id="reset" type="button">Back to the tested trigger</button></p></div>
-<svg id="curve" role="img" aria-label="Walking caught against time wrongly flagged, for each trigger"></svg></div></section>
+<section class="tune" id="tune"><div class="in"><div class="say"><h2>What if the trigger were lower?</h2><p>A lower trigger catches more walking and raises more false alarms. Move it, and every score on this page moves with it.</p>
+<div class="set"><label for="trigger">Trigger: <output id="tv" for="trigger"></output></label><input type="range" id="trigger" min="1" max="40" step="1"></div>
+<svg id="curve" role="img" aria-label="Walking caught against time wrongly flagged, for each trigger"></svg>
+<p id="tnote" aria-live="polite"></p><button class="btn alt" id="reset" type="button" hidden>Back to the tested trigger</button></div>
+<figure class="land"><div class="plot"><canvas id="field" role="img" aria-label="Every recording’s readings as rows of blocks, with the trigger as a sheet across them. The curve beside it gives the totals."></canvas><div id="ends" aria-hidden="true"></div></div>
+<figcaption><span><i class="k2"></i>Caught</span><span><i class="k6"></i>Missed</span><span><i class="k4"></i>Motion with nobody walking</span><span><i class="k7"></i>Quiet, nobody walking</span><p class="small" id="rows"></p></figcaption></figure></div></section>
 
 <section class="in keep" id="report"><div class="form"><h2>Take the report with you</h2><p>One page that opens in any browser: the results, every recording, the settings, and what the evidence can’t support. Its check code is made from your exact files and settings, so anyone who has the files can repeat the test and get the same code.</p>
 <div class="fields"><label>Sensor name and version<input id="sensor" autocomplete="off" maxlength="80"></label><label>Tested by<input id="tester" autocomplete="off" maxlength="80"></label>
