@@ -24,3 +24,8 @@ dist-ssr
 *.sln
 *.sw?
 .gstack/
+
+# Private RSSI recordings, reviews and results
+/signal-room/rssi-local/
+/signal-room/.venv-rssi/
+/signal-room/__pycache__/
