@@ -16,6 +16,8 @@ time,truth,sensor
 
 `truth` is `empty`, `still` or `walking`. `sensor` is 1 or 0, or a reading if you have a trigger. An optional `score` column lets you try other triggers. Rows can be evenly spaced or one per change.
 
+For Windows signal strength, see the [RSSI experiment](../signal-room/RSSI.md). Import the converted CSV files here. Keep the coverage summary alongside the browser report because gaps can split a walk.
+
 ## What it guards against
 
 - **A sensor that is always on.** Catching walking counts for nothing if it also says motion when nobody is there.

@@ -111,6 +111,8 @@ An ordinary laptop **cannot** capture CSI: the standard Wi-Fi drivers on Windows
 | Windows or Linux laptop, signal strength only | The laptop's own Wi-Fi adapter, connected to your router | `rssi` (first connected adapter), or `rssi:wlan0` on Linux, `rssi:FastConnect` or `rssi:1` on Windows | Low fidelity: one number in 1 dB steps, refreshed only as often as the driver updates it. Expect it to notice someone walking between the laptop and the router, and little else. Windows uses the built-in Native Wifi API, so nothing extra to install. Not available on macOS. |
 | No hardware | | `synthetic` | A simulated room where someone walks for 7 s out of every 20. |
 
+For a controlled Windows laptop trial, use the [local RSSI recorder and offline protocol](RSSI.md). It saves raw dBm, checks coverage and exports labeled files without opening a microphone.
+
 **Placement.** CSI sees movement best near the line between transmitter and receiver. A practical setup is an ESP32 across the room from your router, with something on the network sending it steady traffic (esp-csi's router example pings the router itself). Aim for at least 50 packets per second; the status line shows the rate.
 
 ### Run it
