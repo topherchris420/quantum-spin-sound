@@ -40,6 +40,10 @@ The browser studio above is a musical instrument. The [Cymatic Tribunal](eat-tri
 
 In [600 simulated pairs of unrelated, slowly changing signals](eat-tribunal/bench/RESULTS.md#1-false-synchronization-unrelated-pairs-one-5-s-window-600-pairs-each), the share of five-second windows scoring at least 0.30 fell from 88% to 1% for the AR(1) 0.9 condition. The trade-off: weaker planted coupling can also score lower. These are synthetic benchmarks, not measurements from a room. The separate [Signal Room](signal-room/README.md) has its own engine, and a [replay of real Wi-Fi recordings](signal-room/README.md#watch-wi-fi-notice-someone-walking) with its hits and misses.
 
+[![Signal Room replay of a real recording: ground truth says Walking, the detector says Still, and the caption reads Missed it.](signal-room/real-recording-preview.png)](signal-room/README.md#watch-wi-fi-notice-someone-walking)
+
+*One missed interval from Signal Room’s separate recorded Wi-Fi replay, not a screenshot of the browser synthesizer. [Open the replay, full limitations and recording-source credits](signal-room/README.md#watch-wi-fi-notice-someone-walking). Signal Room has not been tested on hardware of our own.*
+
 ## What actually works
 
 | Part | Current implementation | Evidence in the code |
@@ -100,7 +104,7 @@ The repository has Vite, React, TypeScript, CodeMirror, Three.js, Framer Motion,
 - **The code editor is not connected to playback.** The first substantive audio feature to implement is a true, evaluated pattern engine with lifecycle control, error feedback and safe stopping behavior.
 - **Audio needs hands-on testing.** Automated build/lint checks cannot establish crackle levels, scratch ergonomics or accessibility across speakers, browsers and devices.
 - **No biosignal input or validated human-state adaptation.** This is an audiovisual instrument, not a measurement device or a clinical intervention.
-- **No committed demo screenshot or runtime GIF yet.** The logo above is an existing repository asset, not a depiction of the running interface.
+- **No committed demo screenshot or runtime GIF of the browser studio yet.** The logo above is an existing repository asset, not a depiction of the running interface. The separate Signal Room replay still is identified above.
 
 ## Where to build next
 
