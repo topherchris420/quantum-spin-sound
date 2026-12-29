@@ -1,3 +1,7 @@
+<div align="center">
+
+<img src="public/logo.jpg" width="150" alt="Vers3Dynamics Studio logo" />
+
 # Vers3Dynamics Studio
 
 **Drag the virtual record and hear the notes bend.**
@@ -5,6 +9,12 @@
 This experimental browser instrument from [Vers3Dynamics](https://vers3dynamics.com/) pairs a digital vinyl deck with a Web Audio synthesizer. As your gesture changes the pitch and filter, follow the sound in the waveform, spectrogram, and animated field.
 
 **[Enter the studio →](https://bell-labs.vercel.app/)** · [Try the listening study](https://bell-labs.vercel.app/#two-paths) · [Get it running locally](#run-locally) · [What actually works](#what-actually-works) · [Inside the instrument](#inside-the-instrument) · [Known gaps](#known-gaps)
+
+</div>
+
+<sub>Studio logo, not a screenshot of the interactive experience.</sub>
+
+**More to explore:** [Cymatic Tribunal](eat-tribunal/README.md) · [Signal Room](signal-room/README.md) · [Wi-Fi sensor check](wifi-sensor-check/README.md)
 
 ## Try it in one minute
 
